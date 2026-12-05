@@ -6,7 +6,8 @@
     "dev": "tsx watch --env-file-if-exists=.env server/index.ts",
     "build": "tsc --noEmit && vite build",
     "start": "tsx --env-file-if-exists=.env server/index.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "import-places": "tsx --env-file-if-exists=.env scripts/importOverturePlaces.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",

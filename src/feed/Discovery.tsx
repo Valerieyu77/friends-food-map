@@ -6,7 +6,8 @@ import { useGroupData } from "../groupData.js";
 import { friendFavorites, rankPlaces } from "../places.js";
 import type { PlaceSummary } from "../places.js";
 import { Avatar } from "../screens/Avatar.js";
-import { FoodMap } from "../screens/FoodMap.js";
+import { TOP_RATED_LINK } from "../screens/Rankings.js";
+import { LazyFoodMap } from "../screens/LazyFoodMap.js";
 import { Icon } from "../shell/Icon.js";
 import { ScoreBadge } from "./ScoreBadge.js";
 
@@ -15,9 +16,16 @@ const FAVORITE_COUNT = 4;
 
 const placeLink = (summary: PlaceSummary) => `/places/${summary.place.id}`;
 
+/** What a side panel says instead of its list while the ratings load or after they failed; null once they are here. */
+function useWaitingText(): string | null {
+  const { entries, loadError } = useGroupData();
+  if (loadError) return "Could not load the ratings.";
+  return entries === null ? "Loading…" : null;
+}
+
 function PlaceRow({ summary, rank }: { summary: PlaceSummary; rank?: number }) {
   const cuisine = cuisineById(summary.place.cuisine);
-  const count = summary.entries.length;
+  const count = summary.friendCount;
   return (
     <li>
       <Link to={placeLink(summary)} className="place-row">
@@ -25,7 +33,7 @@ function PlaceRow({ summary, rank }: { summary: PlaceSummary; rank?: number }) {
         <span className="place-row-emoji" aria-hidden="true">{cuisine?.emoji ?? "🍽️"}</span>
         <span className="place-row-text">
           <strong>{summary.place.name}</strong>
-          <small>{count} {count === 1 ? "rating" : "ratings"}{summary.place.city && ` · ${summary.place.city}`}</small>
+          <small>{count} {count === 1 ? "friend" : "friends"}{summary.place.city && ` · ${summary.place.city}`}</small>
         </span>
         <ScoreBadge score={summary.averageRating} label="Average score" size="small" />
       </Link>
@@ -38,11 +46,12 @@ function TopPlaces() {
   const [cuisine, setCuisine] = useState<CuisineId | null>(null);
   const rated = CUISINES.filter((option) => places.some((summary) => summary.place.cuisine === option.id));
   const top = rankPlaces(places, cuisine).slice(0, TOP_COUNT);
+  const waiting = useWaitingText();
   return (
     <section className="panel">
       <header className="panel-head">
         <h2>Top in {session.group.name}</h2>
-        <Link to="/rankings" className="panel-link">See all</Link>
+        <Link to={TOP_RATED_LINK} className="panel-link">See all</Link>
       </header>
       {rated.length > 1 && (
         <div className="chip-row" role="group" aria-label="Cuisine">
@@ -54,7 +63,9 @@ function TopPlaces() {
           ))}
         </div>
       )}
-      {top.length === 0 ? (
+      {waiting ? (
+        <p className="panel-empty">{waiting}</p>
+      ) : top.length === 0 ? (
         <p className="panel-empty">Rated places will be ranked here.</p>
       ) : (
         <ol className="place-list">{top.map((summary, index) => <PlaceRow key={summary.place.id} summary={summary} rank={index + 1} />)}</ol>
@@ -66,12 +77,15 @@ function TopPlaces() {
 function FriendFavorites() {
   const { places, session } = useGroupData();
   const favorites = friendFavorites(places, session.member.id).slice(0, FAVORITE_COUNT);
+  const waiting = useWaitingText();
   return (
     <section className="panel">
       <header className="panel-head">
         <h2>Friends love, you haven't tried</h2>
       </header>
-      {favorites.length === 0 ? (
+      {waiting ? (
+        <p className="panel-empty">{waiting}</p>
+      ) : favorites.length === 0 ? (
         <p className="panel-empty">When a friend rates a place 8 or higher and you haven't been, it shows up here.</p>
       ) : (
         <ul className="place-list">{favorites.map((summary) => <PlaceRow key={summary.place.id} summary={summary} />)}</ul>
@@ -90,7 +104,7 @@ function MapPreview() {
         <Link to="/explore" className="panel-link">Explore <Icon name="arrow" size={14} /></Link>
       </header>
       <div className="map-preview">
-        <FoodMap pins={pins} here={here} selectedPlaceId={null} preview onSelect={(placeId) => navigate(placeId ? `/explore?place=${placeId}` : "/explore")} />
+        <LazyFoodMap pins={pins} here={here} selectedPlaceId={null} preview onSelect={(placeId) => navigate(placeId ? `/explore?place=${placeId}` : "/explore")} />
       </div>
     </section>
   );

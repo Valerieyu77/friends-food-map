@@ -4,17 +4,18 @@ import { searchCenter } from "../places.js";
 import { AddEntry } from "../screens/AddEntry.js";
 import { GroupSettings } from "../screens/GroupSettings.js";
 import { Profile } from "../screens/Profile.js";
-import { Rankings } from "../screens/Rankings.js";
 
 /**
  * `/add?place=<id>` starts with that place chosen, and goes back to its page after posting.
  * With `&from=saved` (I went on the Saved page) it goes back to Saved, where the place is now under Been there.
  */
 export function AddReviewPage() {
-  const { pins, places, addEntry, notify } = useGroupData();
+  const { pins, places, saved, addEntry, notify } = useGroupData();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const startPlace = places.find((summary) => summary.place.id === searchParams.get("place"))?.place;
+  const startId = searchParams.get("place");
+  // A place the group rated, or one only on the want-to-go list.
+  const startPlace = places.find((summary) => summary.place.id === startId)?.place ?? saved?.find((item) => item.placeId === startId)?.place;
   const fromSaved = searchParams.get("from") === "saved";
   return (
     <div className="page-narrow">
@@ -35,16 +36,6 @@ export function AddReviewPage() {
           navigate(startPlace ? `/places/${startPlace.id}` : "/", { replace: Boolean(startPlace) });
         }}
       />
-    </div>
-  );
-}
-
-export function RankingsPage() {
-  const { places } = useGroupData();
-  const navigate = useNavigate();
-  return (
-    <div className="page-narrow">
-      <Rankings places={places} onOpen={(placeId) => navigate(`/places/${placeId}`)} />
     </div>
   );
 }

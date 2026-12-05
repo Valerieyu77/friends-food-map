@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { cuisineById } from "../../shared/cuisines.js";
 import type { Entry } from "../../shared/types.js";
@@ -23,22 +23,30 @@ interface ReviewCardProps {
   showPlace?: boolean;
   /** False when the photo is already shown bigger above, on the place's page. */
   showPhoto?: boolean;
+  /** Opens the edit form and scrolls to it each time this number goes up (the place page's Edit your rating). */
+  editRequest?: number;
 }
 
 /** One friend's rating: who, where, the score, and the photo when there is one. */
-export function ReviewCard({ entry, isMine, onDelete, showPlace = true, showPhoto = true }: ReviewCardProps) {
+export function ReviewCard({ entry, isMine, onDelete, showPlace = true, showPhoto = true, editRequest = 0 }: ReviewCardProps) {
   const { place, member } = entry;
   const cuisine = cuisineById(place.cuisine);
   const where = [place.address, place.city].filter(Boolean).join(", ");
   // Places typed by hand have no coordinates, so they are not on the map.
   const mapLink = place.lat !== undefined && place.lon !== undefined ? `/explore?place=${place.id}` : undefined;
   const [editing, setEditing] = useState(false);
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (editRequest === 0) return;
+    setEditing(true);
+    card.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [editRequest]);
   const facts = entryFacts(entry);
-  const { entries } = useGroupData();
+  const { entries, toggleReaction } = useGroupData();
   const change = scoreChange(entries ?? [], entry);
 
   return (
-    <article className="review-card">
+    <article className="review-card" ref={card}>
       <header className="review-head">
         <Link to={`/friends/${member.id}`} className="avatar-link" aria-label={`${member.name}'s page`}>
           <Avatar name={member.name} avatar={member.avatar} size={40} />
@@ -76,7 +84,7 @@ export function ReviewCard({ entry, isMine, onDelete, showPlace = true, showPhot
           {facts && <p className="review-facts">{facts}</p>}
           <DishList dishes={entry.dishes} />
           {entry.note && <p className="review-note">{entry.note}</p>}
-          <ReactionBar entry={entry} />
+          <ReactionBar reactions={entry.reactions} isMine={isMine} onToggle={(reaction) => toggleReaction(entry, reaction)} />
         </>
       )}
 

@@ -1,26 +1,42 @@
-import { LngLatBounds, Map as MapLibreMap, Marker, setWorkerUrl } from "maplibre-gl";
+import { LngLatBounds, Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl } from "maplibre-gl";
 import type { LngLatBoundsLike, MapLayerMouseEvent, PaddingOptions, StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import mapWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { useEffect, useRef, useState } from "react";
 import type { Coordinates } from "../../shared/distance.js";
+import { placeKindById } from "../../shared/placeKinds.js";
+import type { Member, Place } from "../../shared/types.js";
 import { groupNearby } from "../clusters.js";
+import type { MapView } from "../mapFilters.js";
 import { MAP_STYLE_URL, warmStyle } from "../mapStyle.js";
-import { formatRating, friendScores } from "../places.js";
+import { bestScore, friendCountLabel, starScore } from "../pinLabels.js";
+import { formatRating, friendScores, placesBounds, spotsBounds } from "../places.js";
 import type { PlacePin } from "../places.js";
+import { PHONE_WIDTH } from "../screenSize.js";
 import { US_STATES, boundsOf } from "../usStates.js";
 import { avatarElement } from "./Avatar.js";
+
+// The default for maps without want-to-go places; one shared list, so it never looks like new pins.
+const NO_WISHES: WishPin[] = [];
 
 // The map library finds its helper worker next to its own file, which a bundler moves; point it at the bundled copy.
 setWorkerUrl(mapWorkerUrl);
 
 // The place panel covers the right side on wide screens and the bottom on phones (see styles.css).
-const PHONE_WIDTH = 760;
 const PANEL_WIDTH = 416;
+// The filter buttons along the top of the map, and the height of a pin above its point.
+const MAP_BUTTONS_HEIGHT = 56;
+const PIN_HEIGHT = 40;
+// Room kept around the group's places when the map opens on them: about half a pin's width, so a pin near the edge
+// still shows whole, and enough below for its friend count.
+const PLACES_PADDING = 68;
 
 /** Shifts a chosen place so it stays visible beside or above the panel. */
 function panelOffset(): [number, number] {
-  return window.innerWidth > PHONE_WIDTH ? [-PANEL_WIDTH / 2, 0] : [0, -window.innerHeight * 0.3];
+  if (window.innerWidth > PHONE_WIDTH) return [-PANEL_WIDTH / 2, 0];
+  // The card covers the bottom of the map, so the pin goes in the middle of what still shows above it.
+  const cardHeight = document.querySelector<HTMLElement>(".place-card")?.offsetHeight ?? window.innerHeight * 0.6;
+  return [0, (MAP_BUTTONS_HEIGHT + PIN_HEIGHT - cardHeight) / 2];
 }
 
 // The lower 48 states: the map always opens here, so friends' places far away are in view from the start.
@@ -32,17 +48,27 @@ const COUNTRY_PADDING = 24;
 const PREVIEW_PADDING = 6;
 const NEARBY_ZOOM = 13;
 const PLACE_ZOOM = 12;
+// Zoomed in this far (a few streets on screen), every place gets its own pin, even one next door to another.
+const SEPARATE_PINS_ZOOM = 17;
 // Zoomed out further than this, tapping a state zooms into it.
 const STATE_PICKING_MAX_ZOOM = 5;
 const STATE_PADDING = 40;
 const STATE_HIGHLIGHT = "#fbeae5";
 const STATE_OUTLINE = "#d5ccc0";
 // Pins closer than this on screen would overlap, so they merge into one bubble with a count.
-// Pins carry friends' faces now, so they are wider than the bare score they started as.
-const PIN_OVERLAP_PIXELS = 60;
+// Pins carry friends' faces, a star and a friend count under them, so they need more room than the bare score did.
+const PIN_OVERLAP_PIXELS = 72;
 // A pin shows this many faces of the friends who rated the place, then "+2" for the rest.
 const PIN_FACES = 3;
 const PIN_FACE_SIZE = 20;
+// How long "Location is off" stays on the map after a tap on Show where I am.
+const LOCATE_NOTE_MILLISECONDS = 5000;
+
+/** A place on the group's want-to-go list that nobody has rated yet, with the people who want to go. */
+export interface WishPin {
+  place: Place & { lat: number; lon: number };
+  wanters: Member[];
+}
 
 interface FoodMapProps {
   pins: PlacePin[];
@@ -53,6 +79,41 @@ interface FoodMapProps {
   preview?: boolean;
   /** A panel always covers the right side on wide screens, so the whole country is framed to its left. */
   sidePanel?: boolean;
+  /** Asks where the phone is, for "Show where I am"; without it, that button appears only once `here` is known. */
+  onLocate?: () => Promise<Coordinates | undefined>;
+  /** Told what part of the map can be seen whenever it stops moving, so a list can follow it. */
+  onViewChange?: (view: MapView) => void;
+  /** A place to pick out on the map, such as the list row under the mouse. */
+  highlightedPlaceId?: string | null;
+  /** Each time this number goes up, the map moves to show all of `pins` again. */
+  showAllRequest?: number;
+  /** Places the group wants to go to but nobody has rated, drawn as white bookmark pins. */
+  wishes?: WishPin[];
+  /** Spots to fit in view instead of the pins, again each time `key` changes, such as one list's places. */
+  frame?: { key: string; spots: Coordinates[] };
+  /** With `preview`: the small map can still be dragged and pinched, for a page where it is the main way to look around. */
+  movable?: boolean;
+  /** Pins without the line under them ("2 friends", "Want to go"), where that is already clear and they would crowd. */
+  bare?: boolean;
+}
+
+/** Room around the group's places: clear of the filter buttons, the pins' own height, and the panel or the list's sheet. */
+function placesPadding(sidePanel: boolean): PaddingOptions {
+  const top = MAP_BUTTONS_HEIGHT + PIN_HEIGHT;
+  if (window.innerWidth > PHONE_WIDTH) {
+    return { top, bottom: PLACES_PADDING, left: PLACES_PADDING, right: PLACES_PADDING + (sidePanel ? PANEL_WIDTH : 0) };
+  }
+  const sheetHeight = document.querySelector<HTMLElement>(".place-panel")?.offsetHeight ?? 0;
+  return { top, bottom: sheetHeight + PLACES_PADDING / 2, left: PLACES_PADDING, right: PLACES_PADDING };
+}
+
+/** The part of the map that can be seen: on wide screens the list or card covers its right side. */
+function visibleView(target: MapLibreMap, sidePanel: boolean): MapView {
+  const canvas = target.getCanvas();
+  const width = canvas.clientWidth - (sidePanel && window.innerWidth > PHONE_WIDTH ? PANEL_WIDTH : 0);
+  const northWest = target.unproject([0, 0]);
+  const southEast = target.unproject([Math.max(width, 0), canvas.clientHeight]);
+  return { west: northWest.lng, north: northWest.lat, east: southEast.lng, south: southEast.lat };
 }
 
 function countryPaddingFor(preview: boolean, sidePanel: boolean): number | PaddingOptions {
@@ -63,7 +124,22 @@ function countryPaddingFor(preview: boolean, sidePanel: boolean): number | Paddi
   return COUNTRY_PADDING;
 }
 
-export function FoodMap({ pins, here, selectedPlaceId, onSelect, preview = false, sidePanel = false }: FoodMapProps) {
+export function FoodMap({
+  pins,
+  here,
+  selectedPlaceId,
+  onSelect,
+  preview = false,
+  sidePanel = false,
+  onLocate,
+  onViewChange,
+  highlightedPlaceId = null,
+  showAllRequest = 0,
+  wishes = NO_WISHES,
+  frame,
+  movable = false,
+  bare = false,
+}: FoodMapProps) {
   const countryPadding = countryPaddingFor(preview, sidePanel);
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
@@ -71,9 +147,13 @@ export function FoodMap({ pins, here, selectedPlaceId, onSelect, preview = false
   const hereMarker = useRef<Marker | null>(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const onViewChangeRef = useRef(onViewChange);
+  onViewChangeRef.current = onViewChange;
 
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locateFailed, setLocateFailed] = useState(false);
   // Changes whenever the zoom does, so nearby pins are merged or split again.
   const [zoom, setZoom] = useState(0);
 
@@ -106,8 +186,14 @@ export function FoodMap({ pins, here, selectedPlaceId, onSelect, preview = false
       bounds: UNITED_STATES,
       fitBoundsOptions: { padding: countryPadding },
       attributionControl: { compact: true },
-      interactive: !preview,
+      interactive: !preview || movable,
+      // A small map in a page: the mouse wheel scrolls the page, and the map does not tilt or turn.
+      ...(preview && movable ? { scrollZoom: false, dragRotate: false, pitchWithRotate: false, touchPitch: false } : {}),
     });
+    if (preview && movable) {
+      created.touchZoomRotate.disableRotation();
+      created.addControl(new NavigationControl({ showCompass: false }), "top-right");
+    }
     created.once("load", () => {
       // Start with the map credits folded into the small "i" button so they don't cover the app's buttons.
       container.current?.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
@@ -115,8 +201,9 @@ export function FoodMap({ pins, here, selectedPlaceId, onSelect, preview = false
     });
     created.on("click", () => onSelectRef.current(null));
     // A preview cannot be dragged, so any tap on it means "open the full map".
-    if (preview) container.current?.addEventListener("click", () => onSelectRef.current(null));
+    if (preview && !movable) container.current?.addEventListener("click", () => onSelectRef.current(null));
     created.on("zoomend", () => setZoom(created.getZoom()));
+    created.on("moveend", () => onViewChangeRef.current?.(visibleView(created, sidePanel)));
     map.current = created;
     setMapReady(true);
     return created;
@@ -130,7 +217,7 @@ export function FoodMap({ pins, here, selectedPlaceId, onSelect, preview = false
     const selected = pins.find((pin) => pin.place.id === selectedPlaceId);
     const others = pins.filter((pin) => pin !== selected);
     const groups =
-      current.getZoom() >= NEARBY_ZOOM
+      current.getZoom() >= SEPARATE_PINS_ZOOM
         ? others.map((pin) => [pin])
         : groupNearby(
             others.map((pin) => ({ ...current.project([pin.place.lon, pin.place.lat]), item: pin })),
@@ -140,12 +227,41 @@ export function FoodMap({ pins, here, selectedPlaceId, onSelect, preview = false
     markers.current = groups.map((group) =>
       (group.length === 1 ? placeMarker(group[0], group[0] === selected) : groupMarker(current, group)).addTo(current),
     );
-  }, [pins, selectedPlaceId, mapReady, zoom]);
+    // Want-to-go places are few, so they are not merged; each keeps its own bookmark pin.
+    for (const wish of wishes) markers.current.push(wishMarker(wish, wish.place.id === selectedPlaceId).addTo(current));
+  }, [pins, wishes, selectedPlaceId, highlightedPlaceId, mapReady, zoom]);
+
+  /** A white pin for a place nobody has been to: the faces of who wants to go and its kind, with "Want to go" under it. */
+  function wishMarker(wish: WishPin, isSelected: boolean): Marker {
+    const element = document.createElement("button");
+    element.type = "button";
+    element.className = isSelected ? "pin wish selected" : wish.place.id === highlightedPlaceId ? "pin wish highlighted" : "pin wish";
+    const faces = document.createElement("span");
+    faces.className = "pin-faces";
+    for (const member of wish.wanters.slice(0, PIN_FACES)) faces.append(avatarElement(member.name, member.avatar, PIN_FACE_SIZE));
+    const kind = placeKindById(wish.place.kind);
+    const label = document.createElement("span");
+    label.textContent = kind ? kind.emoji : "🔖";
+    const tag = document.createElement("span");
+    tag.className = "pin-count";
+    tag.textContent = kind ? `Want to go · ${kind.label}` : "Want to go";
+    element.append(faces, label);
+    if (!bare) element.append(tag);
+    element.setAttribute(
+      "aria-label",
+      `${wish.place.name}, ${kind ? `${kind.label}, ` : ""}on the want-to-go list of ${wish.wanters.map((member) => member.name).join(", ")}`,
+    );
+    element.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onSelectRef.current(wish.place.id);
+    });
+    return new Marker({ element, anchor: "bottom" }).setLngLat([wish.place.lon, wish.place.lat]);
+  }
 
   function placeMarker(pin: PlacePin, isSelected: boolean): Marker {
     const element = document.createElement("button");
     element.type = "button";
-    element.className = isSelected ? "pin selected" : "pin";
+    element.className = isSelected ? "pin selected" : pin.place.id === highlightedPlaceId ? "pin highlighted" : "pin";
     const scores = friendScores(pin);
     const faces = document.createElement("span");
     faces.className = "pin-faces";
@@ -157,11 +273,19 @@ export function FoodMap({ pins, here, selectedPlaceId, onSelect, preview = false
       faces.append(more);
     }
     const average = document.createElement("span");
-    average.textContent = formatRating(pin.averageRating);
+    average.textContent = starScore(pin.averageRating);
+    // Under the pin's point: how many friends the score comes from.
+    const friendCount = document.createElement("span");
+    friendCount.className = "pin-count";
+    friendCount.textContent = friendCountLabel(pin.friendCount);
     element.append(faces, average);
+    if (!bare) element.append(friendCount);
     const byFriend = scores.map(({ member, rating }) => `${member.name} ${formatRating(rating)}`).join(", ");
     element.title = byFriend;
-    element.setAttribute("aria-label", `${pin.place.name}, average score ${formatRating(pin.averageRating)}. ${byFriend}`);
+    element.setAttribute(
+      "aria-label",
+      `${pin.place.name}, group score ${formatRating(pin.averageRating)} from ${friendCountLabel(pin.friendCount)}. ${byFriend}`,
+    );
     element.addEventListener("click", (event) => {
       event.stopPropagation();
       onSelectRef.current(pin.place.id);
@@ -175,25 +299,55 @@ export function FoodMap({ pins, here, selectedPlaceId, onSelect, preview = false
     const element = document.createElement("button");
     element.type = "button";
     element.className = "pin-group";
-    element.textContent = String(group.length);
-    element.setAttribute("aria-label", `${group.length} places here. Tap to zoom in.`);
+    const count = document.createElement("span");
+    count.className = "pin-group-count";
+    count.textContent = String(group.length);
+    const best = document.createElement("span");
+    best.className = "pin-group-best";
+    best.textContent = starScore(bestScore(group));
+    element.append(count, best);
+    element.setAttribute(
+      "aria-label",
+      `${group.length} places here, the best scored ${formatRating(bestScore(group))}. Tap to zoom in.`,
+    );
     element.addEventListener("click", (event) => {
       event.stopPropagation();
-      current.fitBounds(bounds, { padding: STATE_PADDING * 2, maxZoom: NEARBY_ZOOM, duration: 600 });
+      // Zooms in until the places fit apart; places next door may need street level before their pins separate.
+      current.fitBounds(bounds, { padding: STATE_PADDING * 2, maxZoom: SEPARATE_PINS_ZOOM, duration: 600 });
     });
     return new Marker({ element }).setLngLat(bounds.getCenter());
   }
 
-  // A preview frames the group's places rather than the whole country.
-  const framedPreview = useRef(false);
+  // The map opens on the group's places rather than the whole country, once they have loaded. A place chosen
+  // on the way in (from a place's Map button) is shown close up instead, below.
+  const framedPlaces = useRef(false);
   useEffect(() => {
     const current = map.current;
-    if (!preview || !current || pins.length === 0 || framedPreview.current) return;
-    const bounds = new LngLatBounds();
-    for (const pin of pins) bounds.extend([pin.place.lon, pin.place.lat]);
-    current.fitBounds(bounds, { padding: 36, maxZoom: PLACE_ZOOM - 1, duration: 0 });
-    framedPreview.current = true;
-  }, [preview, pins, mapReady]);
+    if (!current || frame || pins.length === 0 || framedPlaces.current) return;
+    framedPlaces.current = true;
+    if (selectedPlaceId !== null) return;
+    current.fitBounds(
+      placesBounds(pins),
+      preview
+        ? { padding: 36, maxZoom: PLACE_ZOOM - 1, duration: 0 }
+        : { padding: placesPadding(sidePanel), maxZoom: NEARBY_ZOOM, duration: 0 },
+    );
+  }, [preview, sidePanel, pins, selectedPlaceId, mapReady]);
+
+  // Spots chosen by the page, framed close enough to read the streets around them.
+  const framedOnce = useRef(false);
+  useEffect(() => {
+    const current = map.current;
+    if (!current || !frame || frame.spots.length === 0) return;
+    current.fitBounds(spotsBounds(frame.spots), {
+      // Pins stand above their spot and are about as wide as a thumb, so the edges keep room for them.
+      padding: preview ? { top: PIN_HEIGHT + 16, bottom: 16, left: 48, right: 48 } : placesPadding(sidePanel),
+      maxZoom: NEARBY_ZOOM,
+      duration: framedOnce.current ? 600 : 0,
+    });
+    framedOnce.current = true;
+    // Only a new key moves the map; the same spots arriving again do not.
+  }, [frame?.key, mapReady]);
 
   // Your own blue dot.
   useEffect(() => {
@@ -208,23 +362,55 @@ export function FoodMap({ pins, here, selectedPlaceId, onSelect, preview = false
     }
   }, [here, mapReady]);
 
-  // Bring a chosen place close up, clear of the place panel.
+  // Bring a chosen place close up, clear of the place panel. Only a newly chosen place does this, not each new list
+  // of pins: the list follows the map, so moving the map for every list would keep the two moving each other.
+  const chosen = pins.find((candidate) => candidate.place.id === selectedPlaceId) ?? wishes.find((wish) => wish.place.id === selectedPlaceId);
+  const chosenLon = chosen?.place.lon;
+  const chosenLat = chosen?.place.lat;
   useEffect(() => {
-    const pin = pins.find((candidate) => candidate.place.id === selectedPlaceId);
     const current = map.current;
-    if (pin && current) {
-      current.easeTo({
-        center: [pin.place.lon, pin.place.lat],
-        zoom: Math.max(current.getZoom(), PLACE_ZOOM),
-        offset: panelOffset(),
-        duration: 600,
-      });
-    }
-  }, [selectedPlaceId, pins, mapReady]);
+    if (chosenLon === undefined || chosenLat === undefined || !current) return;
+    current.easeTo({
+      center: [chosenLon, chosenLat],
+      zoom: Math.max(current.getZoom(), PLACE_ZOOM),
+      // A small map has no panel over it; the pin stands above its spot, so the spot goes a little below the middle.
+      offset: preview ? [0, PIN_HEIGHT / 2] : panelOffset(),
+      duration: 600,
+    });
+  }, [selectedPlaceId, chosenLon, chosenLat, mapReady, preview]);
 
-  function recenter() {
-    if (here) map.current?.easeTo({ center: [here.lon, here.lat], zoom: NEARBY_ZOOM, duration: 500 });
+  // The note that location is off goes away by itself after a few seconds.
+  useEffect(() => {
+    if (!locateFailed) return;
+    const timer = window.setTimeout(() => setLocateFailed(false), LOCATE_NOTE_MILLISECONDS);
+    return () => window.clearTimeout(timer);
+  }, [locateFailed]);
+
+  function centerOn(spot: Coordinates) {
+    map.current?.easeTo({ center: [spot.lon, spot.lat], zoom: NEARBY_ZOOM, duration: 500 });
   }
+
+  /** Asks where the phone is (the browser's prompt shows the first time, straight from this tap), then goes there. */
+  async function showWhereIAm() {
+    if (!onLocate) {
+      if (here) centerOn(here);
+      return;
+    }
+    setLocating(true);
+    setLocateFailed(false);
+    const found = await onLocate();
+    setLocating(false);
+    if (found) centerOn(found);
+    else setLocateFailed(true);
+  }
+
+  // "Show all": frame every pin again, as when the map opened on the group's places.
+  useEffect(() => {
+    const current = map.current;
+    if (!current || showAllRequest === 0 || pins.length === 0) return;
+    current.fitBounds(placesBounds(pins), { padding: placesPadding(sidePanel), maxZoom: NEARBY_ZOOM, duration: 600 });
+    // Only a new request moves the map, not the pins changing afterwards, so pins are left out of the dependencies.
+  }, [showAllRequest]);
 
   function showWholeCountry() {
     onSelectRef.current(null);
@@ -242,8 +428,20 @@ export function FoodMap({ pins, here, selectedPlaceId, onSelect, preview = false
           </svg>
         </button>
       )}
-      {here && !preview && (
-        <button type="button" className="round-button locate" aria-label="Back to where I am" onClick={recenter}>
+      {locateFailed && (
+        <p className="floating-card locate-note" role="status">
+          Location is off. To see where you are, allow location for this site in your phone's settings.
+        </p>
+      )}
+      {(onLocate || here) && !preview && (
+        <button
+          type="button"
+          className="round-button locate"
+          aria-label="Show where I am"
+          aria-busy={locating}
+          disabled={locating}
+          onClick={() => void showWhereIAm()}
+        >
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <circle cx="12" cy="12" r="4" />
             <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />

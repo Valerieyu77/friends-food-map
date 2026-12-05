@@ -34,7 +34,8 @@ export function QuickRatePage() {
 
   function choose(chosen: PlaceInput) {
     setPlace(chosen);
-    setCuisine(null);
+    // The cuisine the place's data suggests, changed with a tap when it is wrong.
+    setCuisine(chosen.cuisine ?? null);
     setRating(null);
     setError(null);
   }

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
-import type { GroupMember, Session } from "../../shared/types.js";
+import type { GroupMember, RemovedMember, Session } from "../../shared/types.js";
 import * as api from "../api.js";
 import { Avatar } from "./Avatar.js";
 import { InviteLink } from "./InviteLink.js";
@@ -14,11 +14,10 @@ interface GroupSettingsProps {
   onLeft: (notice: string) => void;
 }
 
-const joinedOn = (member: GroupMember) =>
-  new Date(member.joinedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+const shortDate = (time: string) => new Date(time).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 export function GroupSettings({ session, onClose, onChanged, onLeft }: GroupSettingsProps) {
-  const { group, member: me, members, ownerMemberId } = session;
+  const { group, member: me, members, ownerMemberId, removedMembers = [] } = session;
   const isOwner = me.id === ownerMemberId;
   const [renaming, setRenaming] = useState(false);
   const [newName, setNewName] = useState(group.name);
@@ -45,10 +44,18 @@ export function GroupSettings({ session, onClose, onChanged, onLeft }: GroupSett
   }
 
   function remove(member: GroupMember) {
-    if (!window.confirm(`Remove ${member.name} from ${group.name}? Their ratings stay in the group.`)) return;
+    const message = `Remove ${member.name} from ${group.name}? Their ratings stay in the group, and they can't rejoin with the invite link unless you let them back in.`;
+    if (!window.confirm(message)) return;
     void run(async () => {
       await api.removeMember(member.id);
       onChanged(`${member.name} was removed.`);
+    });
+  }
+
+  function letBackIn(member: RemovedMember) {
+    void run(async () => {
+      await api.letBackIn(member.id);
+      onChanged(`${member.name} can join again with the invite link.`);
     });
   }
 
@@ -112,7 +119,7 @@ export function GroupSettings({ session, onClose, onChanged, onLeft }: GroupSett
                   {member.id === me.id && " (you)"}
                 </strong>
                 <small>
-                  {member.id === ownerMemberId ? "Owner · " : ""}Joined {joinedOn(member)}
+                  {member.id === ownerMemberId ? "Owner · " : ""}Joined {shortDate(member.joinedAt)}
                 </small>
               </span>
               {isOwner && member.id !== me.id && (
@@ -122,6 +129,25 @@ export function GroupSettings({ session, onClose, onChanged, onLeft }: GroupSett
           ))}
         </ul>
       </section>
+
+      {isOwner && removedMembers.length > 0 && (
+        <section className="settings-card">
+          <h2 className="menu-heading">Removed</h2>
+          <p className="hint">They can't rejoin with the invite link until you let them back in.</p>
+          <ul className="settings-members">
+            {removedMembers.map((member) => (
+              <li key={member.id}>
+                <Avatar name={member.name} avatar={member.avatar} size={36} />
+                <span className="settings-member-name">
+                  <strong>{member.name}</strong>
+                  <small>Removed {shortDate(member.removedAt)}</small>
+                </span>
+                <button type="button" className="link" disabled={busy} onClick={() => letBackIn(member)}>Let back in</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="settings-card">
         <h2 className="menu-heading">Invite link</h2>

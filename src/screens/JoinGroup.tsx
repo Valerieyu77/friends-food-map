@@ -16,7 +16,9 @@ export function JoinGroup({ code, user, onJoined }: JoinGroupProps) {
 
   useEffect(() => {
     api.previewInvite(code).then(setPreview, (failure: unknown) => {
-      setLoadError(failure instanceof Error ? failure.message : "Could not open this invite.");
+      const message = failure instanceof Error ? failure.message : "Could not open this invite.";
+      // Only a link that does not work needs a new one; after too many tries, waiting is enough.
+      setLoadError(failure instanceof api.ApiError && failure.status === 429 ? message : `${message} Ask your friend for a new link.`);
     });
   }, [code]);
 
@@ -35,7 +37,7 @@ export function JoinGroup({ code, user, onJoined }: JoinGroupProps) {
     return (
       <main className="page stack">
         <h1>Friends Food Map</h1>
-        <p className="error">{loadError} Ask your friend for a new link.</p>
+        <p className="error">{loadError}</p>
         <a className="button-link" href="/">Open the app</a>
       </main>
     );

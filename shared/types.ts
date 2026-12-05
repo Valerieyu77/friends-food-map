@@ -1,4 +1,5 @@
 import type { CuisineId } from "./cuisines.js";
+import type { PlaceKind } from "./placeKinds.js";
 import type { ReactionId } from "./reactions.js";
 
 export const MIN_RATING = 1;
@@ -41,11 +42,18 @@ export interface GroupMember extends Member {
   joinedAt: string;
 }
 
+/** Someone the owner removed; they cannot rejoin by invite until the owner lets them back in. */
+export interface RemovedMember extends Member {
+  removedAt: string;
+}
+
 export interface Session {
   group: Group;
   member: Member;
   /** Everyone still in the group, first joined first. */
   members: GroupMember[];
+  /** Only for the owner: the people they removed, most recent first. */
+  removedMembers?: RemovedMember[];
   /** The owner is whoever has been in the group longest; they can rename it, remove people, and replace the invite link. */
   ownerMemberId: string;
   /** When you last opened Activity; missing if never. Anything newer is new to you. */
@@ -64,6 +72,12 @@ export interface PlaceInput {
   city?: string;
   lat?: number;
   lon?: number;
+  /** The kind the map's tags suggest, kept for a place seen for the first time. */
+  kind?: PlaceKind;
+  /** The cuisine the place's data suggests, offered as the first choice. */
+  cuisine?: CuisineId;
+  /** The place's own website, when the place's data has one. */
+  website?: string;
 }
 
 export interface Place {
@@ -74,6 +88,10 @@ export interface Place {
   lat?: number;
   lon?: number;
   cuisine?: CuisineId;
+  /** Restaurant, café, bar and so on; missing until the map suggests one or someone picks it. */
+  kind?: PlaceKind;
+  /** The place's own website, from the restaurant data. */
+  website?: string;
 }
 
 /** One dish in a rating, with its own score. */
@@ -109,18 +127,33 @@ export interface Entry {
   member: Member;
 }
 
-/** One friend's reaction to a rating. A friend can leave several different ones. */
+/** One friend's reaction to a rating or a dish. A friend can leave several different ones. */
 export interface Reaction {
   reaction: ReactionId;
   createdAt: string;
   member: Member;
 }
 
-/** A place someone in the group wants to go to. */
+/** A list the group keeps inside Want to go, such as one trip's places. */
+export interface PlaceList {
+  id: string;
+  name: string;
+  createdAt: string;
+  /** The places on it, by place id. */
+  placeIds: string[];
+}
+
+/** The most characters in a list's name. */
+export const MAX_LIST_NAME = 40;
+
+/** A place someone in the group wants to go to, rated by the group or not yet. */
 export interface SavedPlace {
   placeId: string;
   memberId: string;
   savedAt: string;
+  place: Place;
+  /** Photos this person added to the place, such as a screenshot that made them want to go. */
+  photoUrls: string[];
 }
 
 /** Which phone notifications an account wants; they go to every device where notifications are turned on. */

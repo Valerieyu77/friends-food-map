@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { useGroupData } from "../groupData.js";
 import { Avatar } from "../screens/Avatar.js";
+import { AddChooser } from "./AddChooser.js";
 import { GroupSwitcher } from "./GroupSwitcher.js";
 import { Icon } from "./Icon.js";
 import type { IconName } from "./Icon.js";
@@ -9,8 +10,9 @@ import type { IconName } from "./Icon.js";
 const SECTIONS: { to: string; label: string; icon: IconName }[] = [
   { to: "/", label: "Home", icon: "home" },
   { to: "/activity", label: "Activity", icon: "bell" },
-  { to: "/explore", label: "Explore", icon: "map" },
-  { to: "/rankings", label: "Rankings", icon: "trophy" },
+  { to: "/places", label: "Places", icon: "plate" },
+  { to: "/kitchen", label: "Kitchen", icon: "chef" },
+  { to: "/explore", label: "Map", icon: "map" },
   { to: "/saved", label: "Saved", icon: "bookmark" },
   { to: "/group", label: "Group", icon: "users" },
 ];
@@ -26,6 +28,8 @@ export function AppShell() {
   const countText = newActivityCount > MAX_COUNT_SHOWN ? `${MAX_COUNT_SHOWN}+` : String(newActivityCount);
   const activityLabel = newActivityCount > 0 ? `Activity, ${newActivityCount} new` : "Activity";
   const { pathname } = useLocation();
+  const [choosing, setChoosing] = useState(false);
+  const closeChooser = useCallback(() => setChoosing(false), []);
   // A new page starts at its top, not where the last page was scrolled. Only the path counts, so
   // choosing a place on the Explore map (which changes ?place=) does not jump.
   useEffect(() => {
@@ -51,10 +55,10 @@ export function AppShell() {
             </NavLink>
           ))}
         </nav>
-        <NavLink to="/add" className="button primary nav-add">
+        <button type="button" className="button primary nav-add" aria-haspopup="dialog" onClick={() => setChoosing(true)}>
           <Icon name="plus" size={18} />
-          Add review
-        </NavLink>
+          Add
+        </button>
         <NavLink to="/profile" className={({ isActive }) => (isActive ? "nav-profile active" : "nav-profile")}>
           <Avatar name={account.user.name} avatar={account.user.avatar} size={32} />
           <span>
@@ -83,13 +87,16 @@ export function AppShell() {
 
       <nav className="tab-bar" aria-label="Main">
         <NavLink to="/" end className={navClass}><Icon name="home" /><span>Home</span></NavLink>
-        <NavLink to="/explore" className={navClass}><Icon name="map" /><span>Explore</span></NavLink>
-        <NavLink to="/add" className="tab-add" aria-label="Add review"><Icon name="plus" size={24} /></NavLink>
-        <NavLink to="/rankings" className={navClass}><Icon name="trophy" /><span>Rankings</span></NavLink>
-        {/* Phones reach the group page from the group menu at the top. */}
+        <NavLink to="/places" className={navClass}><Icon name="plate" /><span>Places</span></NavLink>
+        <button type="button" className="tab-add" aria-label="Add" aria-haspopup="dialog" onClick={() => setChoosing(true)}>
+          <Icon name="plus" size={24} />
+        </button>
+        <NavLink to="/kitchen" className={navClass}><Icon name="chef" /><span>Kitchen</span></NavLink>
+        {/* Phones reach the group page from the group menu at the top, and the full map from Home. */}
         <NavLink to="/saved" className={navClass}><Icon name="bookmark" /><span>Saved</span></NavLink>
       </nav>
 
+      {choosing && <AddChooser onClose={closeChooser} />}
       {notice && <p className="toast" role="status">{notice}</p>}
     </div>
   );

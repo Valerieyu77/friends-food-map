@@ -13,11 +13,13 @@ import { ScoreBadge } from "../feed/ScoreBadge.js";
 import { useGroupData } from "../groupData.js";
 import { previousRating } from "../friends.js";
 import { placeDetails, placeDishes, pinsFromPlaces } from "../places.js";
+import { wishPhotos } from "../saved.js";
 import { Avatar } from "../screens/Avatar.js";
 import { CuisinePicker } from "../screens/CuisinePicker.js";
-import { FoodMap } from "../screens/FoodMap.js";
+import { LazyFoodMap } from "../screens/LazyFoodMap.js";
 import { BackButton } from "../shell/BackButton.js";
 import { Icon } from "../shell/Icon.js";
+import { WishPlaceDetail } from "./WishPlaceDetail.js";
 
 // The most photos to swipe through at the top; the rest stay with their reviews.
 const HERO_PHOTOS = 10;
@@ -25,9 +27,12 @@ const HERO_PHOTOS = 10;
 /** Everything the group knows about one place: photos, scores, reviews, who wants to go, and where it is. */
 export function PlaceDetailPage() {
   const { placeId } = useParams();
-  const { places, entries, loadError, reloadEntries, session, here, removeEntry, setPlaceCuisine, notify, wantToGoBy } = useGroupData();
+  const { places, entries, loadError, reloadEntries, session, here, removeEntry, setPlaceCuisine, notify, wantToGoBy, saved, savedError, wishlist } =
+    useGroupData();
   const navigate = useNavigate();
   const [pickingCuisine, setPickingCuisine] = useState(false);
+  // Goes up each time Edit your rating is tapped, which opens the form on your newest review below.
+  const [editRequest, setEditRequest] = useState(0);
 
   const backButton = <BackButton />;
 
@@ -49,12 +54,23 @@ export function PlaceDetailPage() {
 
   const summary = places.find((candidate) => candidate.place.id === placeId);
   if (!summary) {
+    // Nobody has rated it, but it may be on the want-to-go list, which loads on its own.
+    const wish = wishlist.find((item) => item.place.id === placeId);
+    if (wish) return <WishPlaceDetail wish={wish} />;
+    if (saved === null && !savedError) {
+      return (
+        <div className="page-narrow">
+          {backButton}
+          <div className="review-card skeleton" aria-label="Loading" />
+        </div>
+      );
+    }
     return (
       <div className="page-narrow">
         {backButton}
         <div className="state-card">
           <p className="state-title">Place not found</p>
-          <p>Nobody in {session.group.name} has rated this place, or its reviews were deleted.</p>
+          <p>Nobody in {session.group.name} has rated this place or wants to go there.</p>
           <Link to="/" className="button primary">Back to the feed</Link>
         </div>
       </div>
@@ -63,14 +79,18 @@ export function PlaceDetailPage() {
 
   const { place } = summary;
   const cuisine = cuisineById(place.cuisine);
-  const heroUrls = summary.entries.flatMap((entry) => entry.photoUrls).slice(0, HERO_PHOTOS);
+  const reviewPhotos = summary.entries.flatMap((entry) => entry.photoUrls);
+  const wish = wishlist.find((item) => item.place.id === place.id);
+  // Until someone reviews it with a photo, the ones added on Want to go stand in.
+  const heroUrls = (reviewPhotos.length > 0 || !wish ? reviewPhotos : wishPhotos(wish)).slice(0, HERO_PHOTOS);
   const sticker = cuisineSticker(place.cuisine);
   const [pin] = pinsFromPlaces([summary]);
   const distance = pin && here ? formatMiles(milesBetween(here, pin.place)) : undefined;
-  const ratedByMe = summary.entries.some((entry) => entry.member.id === session.member.id);
+  // Entries are newest first, so this is your latest rating of the place.
+  const myEntry = summary.entries.find((entry) => entry.member.id === session.member.id);
   const wantToGo = wantToGoBy(place.id);
   const iWantToGo = wantToGo.some((member) => member.id === session.member.id);
-  const count = summary.entries.length;
+  const count = summary.friendCount;
   const details = placeDetails(summary);
   const dishes = placeDishes(summary);
   // One row per friend in Friends' scores: their newest score, with the one before it when they came back.
@@ -105,7 +125,7 @@ export function PlaceDetailPage() {
           <h1 className="display">{place.name}</h1>
           <div className="detail-score">
             <ScoreBadge score={summary.averageRating} label="Group average" size="large" />
-            <small>{count} {count === 1 ? "rating" : "ratings"}</small>
+            <small>{count} {count === 1 ? "friend" : "friends"}</small>
           </div>
           <p className="meta detail-where">
             {[place.address, place.city].filter(Boolean).join(", ")}
@@ -141,10 +161,20 @@ export function PlaceDetailPage() {
         )}
 
         <div className="detail-actions">
-          <Link to={`/add?place=${place.id}`} className="button primary dark">
-            {iWantToGo ? "I went — rate it" : ratedByMe ? "Rate again" : "Add your review"}
-          </Link>
+          {myEntry && !iWantToGo ? (
+            <button type="button" className="button primary dark" onClick={() => setEditRequest((count) => count + 1)}>
+              Edit your rating
+            </button>
+          ) : (
+            <Link to={`/add?place=${place.id}`} className="button primary dark">
+              {iWantToGo ? "I went — rate it" : "Add your review"}
+            </Link>
+          )}
           <SaveButton placeId={place.id} look="button" />
+          <Link to={`/places/${place.id}/edit`} className="button secondary">
+            <Icon name="edit" size={16} />
+            Edit place
+          </Link>
           {pin && (
             <Link to={`/explore?place=${place.id}`} className="button secondary">
               <Icon name="pin" size={16} />
@@ -204,6 +234,7 @@ export function PlaceDetailPage() {
               entry={entry}
               isMine={entry.member.id === session.member.id}
               onDelete={remove}
+              editRequest={entry.id === myEntry?.id ? editRequest : 0}
               showPlace={false}
               showPhoto={entry.photoUrls.some((url) => !heroUrls.includes(url))}
             />
@@ -239,7 +270,7 @@ export function PlaceDetailPage() {
               <Link to={`/explore?place=${place.id}`} className="panel-link">Open map <Icon name="arrow" size={14} /></Link>
             </header>
             <div className="map-preview">
-              <FoodMap pins={[pin]} here={undefined} selectedPlaceId={null} preview onSelect={() => navigate(`/explore?place=${place.id}`)} />
+              <LazyFoodMap pins={[pin]} here={undefined} selectedPlaceId={null} preview onSelect={() => navigate(`/explore?place=${place.id}`)} />
             </div>
           </section>
         )}

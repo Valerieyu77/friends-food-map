@@ -12,6 +12,8 @@ const CUISINE_STICKERS: Partial<Record<CuisineId, StickerId>> = {
   indian: "curry_rice",
   mexican: "taco",
   italian: "spaghetti",
+  french: "croissant",
+  seafood: "fried_shrimp",
   cafe: "cupcake",
 };
 

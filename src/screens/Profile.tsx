@@ -1,10 +1,12 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from "react-router";
 import { AVATAR_COLORS, STICKER_GROUPS, avatarText, parseAvatar, stickerUrl } from "../../shared/avatars.js";
 import type { Avatar as AvatarChoice } from "../../shared/avatars.js";
 import type { User } from "../../shared/types.js";
 import * as api from "../api.js";
 import { Avatar } from "./Avatar.js";
+import { Icon } from "../shell/Icon.js";
 import { NotificationsSection } from "./NotificationsSection.js";
 
 interface ProfileProps {
@@ -46,6 +48,11 @@ export function Profile({ user, onSaved, onClose, onLogOut }: ProfileProps) {
         <h1 className="display">Profile</h1>
         <button type="button" className="secondary" onClick={onClose}>Done</button>
       </header>
+      <Link to="/recap" className="recap-link">
+        <img src={stickerUrl("partying_face")} alt="" width={36} height={36} />
+        <span>My month in food</span>
+        <Icon name="arrow" size={18} />
+      </Link>
       <form onSubmit={save} className="stack">
         <div className="profile-preview">
           <Avatar name={name || user.name} avatar={avatar && avatarText(avatar)} size={104} />

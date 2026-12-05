@@ -5,15 +5,27 @@ import * as api from "./api.js";
 import { turnOffHere } from "./push.js";
 import { GroupDataProvider } from "./groupData.js";
 import { ActivityPage } from "./pages/ActivityPage.js";
+import { AddWishPage } from "./pages/AddWishPage.js";
+import { DishPage } from "./pages/DishPage.js";
+import { NewPollPage } from "./pages/NewPollPage.js";
+import { PollPage } from "./pages/PollPage.js";
+import { SpinPage } from "./pages/SpinPage.js";
+import { ChooseListPlacesPage } from "./pages/ChooseListPlacesPage.js";
+import { EditPlacePage } from "./pages/EditPlacePage.js";
 import { ExplorePage } from "./pages/ExplorePage.js";
 import { FriendPage } from "./pages/FriendPage.js";
 import { HomePage } from "./pages/HomePage.js";
+import { KitchenPage } from "./pages/KitchenPage.js";
 import { PlaceDetailPage } from "./pages/PlaceDetailPage.js";
+import { PlacesPage } from "./pages/PlacesPage.js";
 import { QuickRatePage } from "./pages/QuickRatePage.js";
+import { RecapPage } from "./pages/RecapPage.js";
 import { SavedPage } from "./pages/SavedPage.js";
-import { AddReviewPage, GroupPage, ProfilePage, RankingsPage } from "./pages/SimplePages.js";
+import { ShareDishPage } from "./pages/ShareDishPage.js";
+import { AddReviewPage, GroupPage, ProfilePage } from "./pages/SimplePages.js";
 import { AuthScreen } from "./screens/AuthScreen.js";
 import { JoinGroup } from "./screens/JoinGroup.js";
+import { TOP_RATED_LINK } from "./screens/Rankings.js";
 import { ResetPassword } from "./screens/ResetPassword.js";
 import { Welcome } from "./screens/Welcome.js";
 import { clearOldSignIns, loadAccountToken, loadOpenGroup, saveAccountToken, saveOpenGroup } from "./session.js";
@@ -152,15 +164,26 @@ export function App() {
           <Routes>
             <Route element={<AppShell />}>
               <Route index element={<HomePage />} />
+              <Route path="places" element={<PlacesPage />} />
+              <Route path="kitchen" element={<KitchenPage />} />
+              <Route path="kitchen/new" element={<ShareDishPage />} />
+              <Route path="kitchen/:dishId" element={<DishPage />} />
               <Route path="explore" element={<ExplorePage />} />
               <Route path="places/:placeId" element={<PlaceDetailPage />} />
               <Route path="saved" element={<SavedPage />} />
+              <Route path="saved/add" element={<AddWishPage />} />
+              <Route path="places/:placeId/edit" element={<EditPlacePage />} />
+              <Route path="saved/lists/:listId" element={<ChooseListPlacesPage />} />
+              <Route path="votes/new" element={<NewPollPage />} />
+              <Route path="spin" element={<SpinPage />} />
+              <Route path="votes/:pollId" element={<PollPage />} />
               <Route path="activity" element={<ActivityPage />} />
               <Route path="friends/:memberId" element={<FriendPage />} />
-              <Route path="rankings" element={<RankingsPage />} />
+              <Route path="rankings" element={<Navigate to={TOP_RATED_LINK} replace />} />
               <Route path="add" element={<AddReviewPage />} />
               <Route path="quick-rate" element={<QuickRatePage />} />
               <Route path="profile" element={<ProfilePage />} />
+              <Route path="recap" element={<RecapPage />} />
               <Route path="group" element={<GroupPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>

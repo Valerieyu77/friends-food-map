@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Entry, SavedPlace } from "../shared/types.js";
 import { summarizePlaces } from "./places.js";
-import { splitSaved, visitAfterSaving } from "./saved.js";
+import { groupWishlist, splitSaved, visitAfterSaving } from "./saved.js";
 
 function rating(id: string, memberId: string, placeId: string, score: number, createdAt: string): Entry {
   return {
@@ -16,7 +16,13 @@ function rating(id: string, memberId: string, placeId: string, score: number, cr
   };
 }
 
-const save = (memberId: string, placeId: string, savedAt: string): SavedPlace => ({ memberId, placeId, savedAt });
+const save = (memberId: string, placeId: string, savedAt: string): SavedPlace => ({
+  memberId,
+  placeId,
+  savedAt,
+  place: { id: placeId, name: `Place ${placeId}` },
+  photoUrls: [],
+});
 
 // Entries arrive newest first, as the server sends them.
 const entries = [
@@ -71,5 +77,28 @@ describe("splitSaved", () => {
   it("drops a saved place nobody has rated any more", () => {
     const { wantToGo } = splitSaved([save("me", "gone", "2026-11-01T00:00:00Z")], places, "me");
     expect(wantToGo).toEqual([]);
+  });
+});
+
+describe("groupWishlist", () => {
+  it("lists each place once with everyone who wants to go, newest save first, unrated places included", () => {
+    const wishes = groupWishlist(
+      [
+        save("ben", "boba", "2026-11-12T00:00:00Z"),
+        save("me", "boba", "2026-11-11T00:00:00Z"),
+        save("me", "noodles", "2026-11-06T00:00:00Z"),
+      ],
+      places,
+    );
+    expect(wishes.map((wish) => [wish.place.id, wish.summary !== undefined, wish.wanters.map((item) => item.memberId)])).toEqual([
+      ["boba", false, ["ben", "me"]],
+      ["noodles", true, ["me"]],
+    ]);
+  });
+
+  it("drops someone who rated the place after saving it, and the place once nobody is left", () => {
+    // You saved tacos and rated them afterwards, so you have been; Ben has never rated pizza, so he still wants to go.
+    const wishes = groupWishlist([save("me", "tacos", "2026-11-05T00:00:00Z"), save("ben", "pizza", "2026-11-05T00:00:00Z")], places);
+    expect(wishes.map((wish) => wish.place.id)).toEqual(["pizza"]);
   });
 });

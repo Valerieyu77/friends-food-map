@@ -10,8 +10,8 @@ export interface Passwords {
   verify(email: string, password: string): Promise<string | undefined>;
   /** Emails a link that opens `redirectTo` with a one-time sign-in for choosing a new password. */
   sendReset(email: string, redirectTo: string): Promise<void>;
-  /** Sets a new password using the sign-in from that link. Returns false if the link has expired. */
-  reset(accessToken: string, password: string): Promise<boolean>;
+  /** Sets a new password using the sign-in from that link. Returns the user id, or undefined if the link has expired. */
+  reset(accessToken: string, password: string): Promise<string | undefined>;
 }
 
 function explain(error: AuthError): Error {
@@ -58,10 +58,10 @@ export function createSupabasePasswords(projectUrl: string, secretKey: string): 
     async reset(accessToken, password) {
       const supabase = client();
       const { data, error } = await supabase.auth.getUser(accessToken);
-      if (error || !data.user) return false;
+      if (error || !data.user) return undefined;
       const { error: updateError } = await supabase.auth.admin.updateUserById(data.user.id, { password });
       if (updateError) throw explain(updateError);
-      return true;
+      return data.user.id;
     },
   };
 }

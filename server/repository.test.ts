@@ -43,6 +43,105 @@ async function addMemberWithoutAccount(groupId: string, name: string) {
   return { member, token };
 }
 
+describe("database protection", () => {
+  it("turns on row level security for every table, so Supabase's public API cannot read or change them", async () => {
+    const repository = newRepository();
+    await repository.touch();
+    const tables = await database.query<{ relname: string; relrowsecurity: boolean }>(
+      `SELECT c.relname, c.relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relkind = 'r'`,
+    );
+    expect(tables.map((table) => table.relname)).toContain("user_sessions");
+    expect(tables.filter((table) => !table.relrowsecurity)).toEqual([]);
+  });
+});
+
+describe("known places", () => {
+  const chicago = [
+    { id: "a1", name: "AMBAR Restaurant, Chicago", address: "700 N Clark St", city: "Chicago", lat: 41.8946, lon: -87.6311, category: "tapas_bar" },
+    { id: "a2", name: "Avec River North", address: "141 W Erie St", city: "Chicago", lat: 41.8941, lon: -87.6332, category: "mediterranean_restaurant" },
+    { id: "a3", name: "avec Restaurant", address: "615 W Randolph St", city: "Chicago", lat: 41.8843, lon: -87.6432, category: "bar" },
+    { id: "a4", name: "Café Lula", address: "1 Main St", city: "Champaign", lat: 40.11, lon: -88.24, category: "cafe" },
+    { id: "a5", name: "새마을포차", address: "3566 Milwaukee Ave", city: "Northbrook", lat: 42.0878, lon: -87.8712, category: "korean_restaurant" },
+  ];
+  const names = (places: { name: string }[]) => places.map((place) => place.name);
+
+  it("finds a place by words of its name and city, with its kind and cuisine", async () => {
+    const repository = newRepository();
+    expect(await repository.replaceKnownPlaces(chicago)).toBe(5);
+    const [ambar] = await repository.searchKnownPlaces("AMBAR Restaurant Chicago");
+    expect(ambar).toEqual({
+      osmKey: "ov:a1",
+      name: "AMBAR Restaurant, Chicago",
+      address: "700 N Clark St",
+      city: "Chicago",
+      lat: 41.8946,
+      lon: -87.6311,
+      kind: "restaurant",
+      cuisine: "spanish",
+    });
+  });
+
+  it("matches without accents or capitals, and in other scripts", async () => {
+    const repository = newRepository();
+    await repository.replaceKnownPlaces(chicago);
+    expect(names(await repository.searchKnownPlaces("cafe lula"))).toEqual(["Café Lula"]);
+    expect(names(await repository.searchKnownPlaces("새마을"))).toEqual(["새마을포차"]);
+  });
+
+  it("needs a word in the name, and puts the nearest first", async () => {
+    const repository = newRepository();
+    await repository.replaceKnownPlaces(chicago);
+    // Café Lula is in Champaign, but a city alone does not make a match.
+    expect(await repository.searchKnownPlaces("Champaign")).toEqual([]);
+    expect(names(await repository.searchKnownPlaces("lula champaign"))).toEqual(["Café Lula"]);
+    expect(names(await repository.searchKnownPlaces("avec", { lat: 41.884, lon: -87.643 }))).toEqual(["avec Restaurant", "Avec River North"]);
+  });
+
+  it("replaces the old places with a newer download", async () => {
+    const repository = newRepository();
+    await repository.replaceKnownPlaces(chicago);
+    expect(await repository.replaceKnownPlaces(chicago.slice(0, 1))).toBe(1);
+    expect(await repository.searchKnownPlaces("avec")).toEqual([]);
+  });
+
+  it("gives a place first saved from a search its suggested cuisine", async () => {
+    const { repository, valerieSession: valerie } = await setup();
+    const [ambar] = (await (async () => {
+      await repository.replaceKnownPlaces(chicago);
+      return repository.searchKnownPlaces("ambar");
+    })());
+    await repository.wantToGo(valerie.group.id, valerie.member.id, { place: ambar });
+    expect((await repository.listSaved(valerie.group.id))[0].place).toMatchObject({ kind: "restaurant", cuisine: "spanish" });
+  });
+});
+
+describe("tries", () => {
+  it("counts only the tries made with one key since a time, and keeps no email or address", async () => {
+    const repository = newRepository();
+    const now = Date.now();
+    const minutesAgo = (minutes: number) => new Date(now - minutes * 60 * 1000);
+    await repository.recordTry("wrongPassword valerie@example.com 10.0.0.1", minutesAgo(20));
+    await repository.recordTry("wrongPassword valerie@example.com 10.0.0.1", minutesAgo(5));
+    await repository.recordTry("wrongPassword valerie@example.com 10.0.0.1", minutesAgo(1));
+    await repository.recordTry("wrongPassword mia@example.com 10.0.0.1", minutesAgo(1));
+
+    expect(await repository.countTries("wrongPassword valerie@example.com 10.0.0.1", minutesAgo(15))).toBe(2);
+    expect(await repository.countTries("wrongPassword valerie@example.com 10.0.0.1", minutesAgo(60))).toBe(3);
+    const stored = JSON.stringify(await database.query("SELECT * FROM tries"));
+    expect(stored).not.toContain("valerie@example.com");
+    expect(stored).not.toContain("10.0.0.1");
+  });
+
+  it("forgets tries from more than a day ago", async () => {
+    const repository = newRepository();
+    const now = Date.now();
+    await repository.recordTry("signup 10.0.0.1", new Date(now - 25 * 60 * 60 * 1000));
+    await repository.recordTry("signup 10.0.0.1", new Date(now));
+    expect(await database.query("SELECT * FROM tries")).toHaveLength(1);
+  });
+});
+
 describe("accounts", () => {
   it("keeps you signed in with a sign-in token until you log out", async () => {
     const repository = newRepository();
@@ -149,6 +248,33 @@ describe("group management", () => {
     await expect(repository.removeMember(group.id, valerieSession.member.id, valerieSession.member.id)).rejects.toThrow(InputError);
     await repository.removeMember(group.id, valerieSession.member.id, miaSession.member.id);
     expect(await repository.sessionFor(mia.id, group.id)).toBeUndefined();
+  });
+
+  it("keeps someone the owner removed out, even with the invite link, until the owner lets them back in", async () => {
+    const { repository, group, mia, valerie, valerieSession, miaSession } = await setup();
+    await repository.removeMember(group.id, valerieSession.member.id, miaSession.member.id);
+    await expect(repository.joinGroup(group.inviteCode, mia)).rejects.toThrow("You were removed from this group");
+    expect(await repository.sessionFor(mia.id, group.id)).toBeUndefined();
+    const removed = (await repository.sessionFor(valerie.id, group.id))!.removedMembers!;
+    expect(removed.map((member) => member.name)).toEqual(["Mia"]);
+
+    await repository.letBackIn(group.id, valerieSession.member.id, miaSession.member.id);
+    expect(await repository.sessionFor(mia.id, group.id)).toBeUndefined();
+    await repository.joinGroup(group.inviteCode, mia);
+    expect((await repository.sessionFor(mia.id, group.id))!.member.id).toBe(miaSession.member.id);
+    expect((await repository.sessionFor(valerie.id, group.id))!.removedMembers).toEqual([]);
+  });
+
+  it("lets only the owner see removed people and let them back in", async () => {
+    const { repository, group, valerieSession, miaSession } = await setup();
+    const sam = await repository.createUser("user-sam", "Sam");
+    await repository.joinGroup(group.inviteCode, sam);
+    const samSession = (await repository.sessionFor(sam.id, group.id))!;
+    await repository.removeMember(group.id, valerieSession.member.id, miaSession.member.id);
+    expect(samSession.removedMembers).toBeUndefined();
+    expect((await repository.sessionFor(sam.id, group.id))!.removedMembers).toBeUndefined();
+    await expect(repository.letBackIn(group.id, samSession.member.id, miaSession.member.id)).rejects.toThrow(InputError);
+    await expect(repository.letBackIn(group.id, valerieSession.member.id, samSession.member.id)).rejects.toThrow(InputError);
   });
 
   it("lets the owner replace the invite link, so the old one stops working", async () => {
@@ -569,7 +695,112 @@ describe("want to go", () => {
     expect(saved[0]).toMatchObject({ placeId, memberId: mia.member.id });
   });
 
-  it("only saves places this group has rated", async () => {
+  it("adds a place nobody has rated yet, with its kind, for the whole group to see", async () => {
+    const { repository, valerieSession: valerie, miaSession: mia } = await setup();
+    const auCheval = { osmKey: "node7", name: "Au Cheval", address: "800 West Randolph Street", city: "Chicago", lat: 41.88, lon: -87.65 };
+    const saved = await repository.wantToGo(mia.group.id, mia.member.id, { place: auCheval, kind: "restaurant" });
+    expect(saved).toMatchObject({
+      memberId: mia.member.id,
+      place: { name: "Au Cheval", city: "Chicago", lat: 41.88, lon: -87.65, kind: "restaurant" },
+    });
+    expect(await repository.listSaved(valerie.group.id)).toEqual([saved]);
+    expect(await repository.listEntries(valerie.group.id)).toEqual([]);
+  });
+
+  it("keeps a place saved once, and keeps the kind the map suggested", async () => {
+    const { repository, valerieSession: valerie } = await setup();
+    const sawada = { osmKey: "node8", name: "Sawada Coffee", city: "Chicago", lat: 41.88, lon: -87.65, kind: "cafe" as const };
+    await repository.wantToGo(valerie.group.id, valerie.member.id, { place: sawada });
+    await repository.wantToGo(valerie.group.id, valerie.member.id, { place: sawada });
+    const saved = await repository.listSaved(valerie.group.id);
+    expect(saved.map((item) => item.place.kind)).toEqual(["cafe"]);
+  });
+
+  it("keeps the photos each person adds to a want-to-go place, and only theirs to change", async () => {
+    const { repository, valerieSession: valerie, miaSession: mia } = await setup();
+    const place = { osmKey: "node9", name: "Kasama", city: "Chicago" };
+    const { placeId } = await repository.wantToGo(mia.group.id, mia.member.id, { place });
+    const set = (memberId: string, keep: unknown, files: string[]) => repository.setSavedPhotos(mia.group.id, memberId, placeId, keep, files);
+    expect(await set(valerie.member.id, [], ["v.jpg"])).toBeUndefined();
+
+    await set(mia.member.id, [], ["a.jpg", "b.jpg"]);
+    const changed = await set(mia.member.id, ["https://photos.test/b.jpg", "https://photos.test/not-mine.jpg"], ["c.jpg"]);
+    expect(changed!.removedPhotoFiles).toEqual(["a.jpg"]);
+    expect(changed!.saved.photoUrls).toEqual(["https://photos.test/b.jpg", "https://photos.test/c.jpg"]);
+    expect((await repository.listSaved(valerie.group.id))[0].photoUrls).toEqual(changed!.saved.photoUrls);
+    await expect(set(mia.member.id, changed!.saved.photoUrls, ["1.jpg", "2.jpg", "3.jpg"])).rejects.toThrow("at most");
+
+    await repository.unsavePlaceFor(mia.member.id, placeId);
+    await repository.wantToGo(mia.group.id, mia.member.id, { place });
+    expect((await repository.listSaved(valerie.group.id))[0].photoUrls).toEqual(changed!.saved.photoUrls);
+  });
+
+  it("lets the group fix a place's name, address, pin, kind and cuisine, unless another group has it too", async () => {
+    const { repository, valerieSession: valerie, miaSession: mia } = await setup();
+    const { placeId } = await repository.wantToGo(mia.group.id, mia.member.id, { place: { name: "Kasma", city: "Chicago", lat: 41.9, lon: -87.6 } });
+    const fixed = { name: "Kasama", address: "1001 N Winchester Ave", city: "Chicago", lat: 41.9, lon: -87.67, kind: "brunch", cuisine: "southeast-asian" };
+    expect(await repository.updatePlace("another-group", placeId, fixed)).toBe(false);
+    await expect(repository.updatePlace(valerie.group.id, placeId, { ...fixed, name: " " })).rejects.toThrow(InputError);
+    expect(await repository.updatePlace(valerie.group.id, placeId, fixed)).toBe(true);
+    expect((await repository.listSaved(valerie.group.id))[0].place).toMatchObject({ name: "Kasama", address: "1001 N Winchester Ave", lon: -87.67, kind: "brunch" });
+
+    await repository.updatePlace(valerie.group.id, placeId, { name: "Kasama", lat: "nowhere" });
+    expect((await repository.listSaved(valerie.group.id))[0].place).toMatchObject({ lat: 41.9, lon: -87.67, kind: undefined });
+
+    const sam = await repository.createUser("user-sam", "Sam");
+    const { group: other } = await repository.createGroup("Sam's group", sam);
+    const samMember = (await repository.sessionFor(sam.id, other.id))!.member;
+    await repository.savePlaceFor(other.id, samMember.id, placeId).catch(() => undefined);
+    await repository.wantToGo(other.id, samMember.id, { place: { id: placeId, name: "Kasama" } });
+    await expect(repository.updatePlace(valerie.group.id, placeId, fixed)).rejects.toThrow("Another group");
+  });
+
+  it("keeps a place's website, but never a link that is not a web page", async () => {
+    const { repository, valerieSession: valerie } = await setup();
+    const avec = { osmKey: "ov:avec", name: "Avec", city: "Chicago", website: "https://avecrestaurant.com" };
+    const trap = { osmKey: "ov:trap", name: "Trap", city: "Chicago", website: "javascript:alert(1)" };
+    await repository.wantToGo(valerie.group.id, valerie.member.id, { place: avec });
+    await repository.wantToGo(valerie.group.id, valerie.member.id, { place: trap });
+    const saved = await repository.listSaved(valerie.group.id);
+    expect(Object.fromEntries(saved.map((item) => [item.place.name, item.place.website]))).toEqual({
+      Avec: "https://avecrestaurant.com/",
+      Trap: undefined,
+    });
+  });
+
+  it("gives a place saved before websites were kept the website of the same known place", async () => {
+    const { repository, valerieSession: valerie } = await setup();
+    const lula = { osmKey: "node9", name: "Lula Cafe", city: "Chicago", lat: 41.9285, lon: -87.7072 };
+    await repository.wantToGo(valerie.group.id, valerie.member.id, { place: lula });
+    await repository.replaceKnownPlaces([
+      { id: "lula", name: "Lula Café", city: "Chicago", lat: 41.9286, lon: -87.7071, website: "https://lulacafe.com/" },
+      { id: "far", name: "Lula Cafe", city: "Chicago", lat: 41.7, lon: -87.7, website: "https://elsewhere.example/" },
+    ]);
+    expect(await repository.fillMissingWebsites()).toBe(1);
+    expect((await repository.listSaved(valerie.group.id))[0].place.website).toBe("https://lulacafe.com/");
+  });
+
+  it("refuses kinds not on the list, and a missing place", async () => {
+    const { repository, valerieSession: valerie } = await setup();
+    const place = { name: "Somewhere", city: "Chicago" };
+    await expect(repository.wantToGo(valerie.group.id, valerie.member.id, { place, kind: "nightlife" })).rejects.toThrow(InputError);
+    await expect(repository.wantToGo(valerie.group.id, valerie.member.id, {})).rejects.toThrow(InputError);
+    expect(await repository.listSaved(valerie.group.id)).toEqual([]);
+  });
+
+  it("gives a rating the place's kind", async () => {
+    const { repository, valerieSession: valerie } = await setup();
+    await repository.addEntry({
+      groupId: valerie.group.id,
+      memberId: valerie.member.id,
+      place: { ...girlAndGoat, kind: "restaurant" },
+      rating: 9,
+      note: "",
+    });
+    expect((await repository.listEntries(valerie.group.id))[0].place.kind).toBe("restaurant");
+  });
+
+  it("only saves places this group has rated or already wants to go to", async () => {
     const { repository, valerieSession: valerie, placeId } = await ratedPlace();
     expect(await repository.savePlaceFor(valerie.group.id, valerie.member.id, "no-such-place")).toBe(false);
     const sam = await repository.createUser("user-sam", "Sam");
@@ -692,6 +923,23 @@ describe("notifications", () => {
     ]);
   });
 
+  it("signs an account out on every device and turns its notifications off, leaving other accounts alone", async () => {
+    const { repository, valerie, mia, valerieSession, miaSession } = await setup();
+    const phone = await repository.startUserSession(valerie.id);
+    const laptop = await repository.startUserSession(valerie.id);
+    const miasPhone = await repository.startUserSession(mia.id);
+    await repository.addPushSubscription(valerie.id, device("valerie-phone"));
+    await repository.addPushSubscription(mia.id, device("mia-phone"));
+    await repository.endAllUserSessions(valerie.id);
+    expect(await repository.userForToken(phone)).toBeUndefined();
+    expect(await repository.userForToken(laptop)).toBeUndefined();
+    expect((await repository.userForToken(miasPhone))?.id).toBe(mia.id);
+    expect(await repository.devicesForNewRating(valerieSession.group.id, miaSession.member.id)).toEqual([]);
+    expect(endpoints(await repository.devicesForNewRating(valerieSession.group.id, valerieSession.member.id))).toEqual([
+      "https://push.test/mia-phone",
+    ]);
+  });
+
   it("skips people who turned new reviews off or left the group", async () => {
     const { repository, group, mia, valerieSession } = await setup();
     await repository.addPushSubscription(mia.id, device("mia-phone"));
@@ -729,5 +977,184 @@ describe("notifications", () => {
     const { repository, valerie } = await setup();
     await expect(repository.addPushSubscription(valerie.id, { ...device("x"), endpoint: "http://push.test/x" })).rejects.toThrow(InputError);
     await expect(repository.addPushSubscription(valerie.id, { endpoint: "https://push.test/x" })).rejects.toThrow(InputError);
+  });
+});
+
+describe("Kitchen", () => {
+  const stew = { name: "Tomato beef stew", verdict: "tasty", note: "A bit too salty", minutes: 90, difficulty: "medium" };
+
+  it("shares a dish with its verdict and photos, for the whole group to see", async () => {
+    const { repository, valerieSession: valerie, miaSession: mia } = await setup();
+    const dish = await repository.addCookedDish({ groupId: mia.group.id, memberId: mia.member.id, ...stew, photoFiles: ["a.jpg", "b.jpg"] });
+    expect(dish).toMatchObject({
+      name: "Tomato beef stew",
+      verdict: "tasty",
+      note: "A bit too salty",
+      minutes: 90,
+      difficulty: "medium",
+      photoUrls: ["https://photos.test/a.jpg", "https://photos.test/b.jpg"],
+      member: { id: mia.member.id, name: "Mia" },
+    });
+    expect(await repository.listCookedDishes(valerie.group.id)).toEqual([dish]);
+  });
+
+  it("refuses a dish without a photo, a name, a verdict, a time, or a difficulty", async () => {
+    const { repository, miaSession: mia } = await setup();
+    const add = (changes: object, photoFiles = ["a.jpg"]) =>
+      repository.addCookedDish({ groupId: mia.group.id, memberId: mia.member.id, ...stew, ...changes, photoFiles });
+    await expect(add({}, [])).rejects.toThrow("at least one photo");
+    await expect(add({ name: "  " })).rejects.toThrow(InputError);
+    await expect(add({ verdict: undefined })).rejects.toThrow("how it turned out");
+    await expect(add({ verdict: "delicious" })).rejects.toThrow(InputError);
+    await expect(add({ minutes: null })).rejects.toThrow("how long it took");
+    await expect(add({ minutes: 0 })).rejects.toThrow(InputError);
+    await expect(add({ difficulty: null })).rejects.toThrow(InputError);
+    await expect(add({ difficulty: "impossible" })).rejects.toThrow(InputError);
+    expect(await repository.listCookedDishes(mia.group.id)).toEqual([]);
+  });
+
+  it("still shows a dish shared when dishes had stars, with the closest verdict", async () => {
+    const { repository, miaSession: mia } = await setup();
+    await database.query(
+      `INSERT INTO cooked_dishes (id, group_id, member_id, created_at, name, look, smell, taste) VALUES ('old', $1, $2, '2026-11-30T00:00:00Z', 'Soup', 4, 4, 5)`,
+      [mia.group.id, mia.member.id],
+    );
+    expect((await repository.listCookedDishes(mia.group.id))[0]).toMatchObject({ name: "Soup", verdict: "again" });
+  });
+
+  it("lets friends react to a dish once per kind and take it back, but not the cook", async () => {
+    const { repository, valerieSession: valerie, miaSession: mia } = await setup();
+    const dish = await repository.addCookedDish({ groupId: mia.group.id, memberId: mia.member.id, ...stew, photoFiles: ["a.jpg"] });
+    const react = (memberId: string, kind: unknown, dishId = dish.id) => repository.reactToDish(mia.group.id, memberId, dishId, kind);
+    expect(await react(valerie.member.id, "yum")).toBe("added");
+    expect(await react(valerie.member.id, "yum")).toBe("already");
+    expect(await react(valerie.member.id, "yum", "no-such-dish")).toBe(false);
+    expect(await repository.reactToDish("another-group", valerie.member.id, dish.id, "yum")).toBe(false);
+    await expect(react(mia.member.id, "yum")).rejects.toThrow("your own dish");
+    await expect(react(valerie.member.id, "boo")).rejects.toThrow(InputError);
+    const reactionsOf = async () => (await repository.listCookedDishes(mia.group.id))[0].reactions;
+    expect(await reactionsOf()).toMatchObject([{ reaction: "yum", member: { id: valerie.member.id, name: "Valerie" } }]);
+
+    await repository.unreactToDish(valerie.member.id, dish.id, "yum");
+    expect(await reactionsOf()).toEqual([]);
+    await react(valerie.member.id, "fire");
+    await repository.deleteCookedDish(dish.id, mia.member.id);
+    expect(await database.query("SELECT * FROM cooked_dish_reactions")).toEqual([]);
+  });
+
+  it("lets friends ask to learn a dish, and only the cook add how to make it", async () => {
+    const { repository, valerieSession: valerie, miaSession: mia } = await setup();
+    const dish = await repository.addCookedDish({ groupId: mia.group.id, memberId: mia.member.id, ...stew, photoFiles: ["a.jpg"] });
+    expect(await repository.learnDish(mia.group.id, valerie.member.id, dish.id)).toBe("added");
+    expect(await repository.learnDish(mia.group.id, valerie.member.id, dish.id)).toBe("already");
+    expect(await repository.learnDish("another-group", valerie.member.id, dish.id)).toBe(false);
+    await expect(repository.learnDish(mia.group.id, mia.member.id, dish.id)).rejects.toThrow("your own dish");
+    expect((await repository.listCookedDishes(mia.group.id))[0].learners).toMatchObject([{ member: { name: "Valerie" } }]);
+
+    expect(await repository.setDishRecipe(mia.group.id, valerie.member.id, dish.id, "Not mine to write")).toBeUndefined();
+    const first = await repository.setDishRecipe(mia.group.id, mia.member.id, dish.id, "  Brown the beef, then simmer.  ");
+    expect(first).toMatchObject({ firstTime: true, dish: { recipe: "Brown the beef, then simmer." } });
+    expect((await repository.setDishRecipe(mia.group.id, mia.member.id, dish.id, "Simmer longer."))!.firstTime).toBe(false);
+    await expect(repository.setDishRecipe(mia.group.id, mia.member.id, dish.id, "x".repeat(3001))).rejects.toThrow(InputError);
+    expect((await repository.setDishRecipe(mia.group.id, mia.member.id, dish.id, ""))!.dish.recipe).toBeUndefined();
+
+    await repository.unlearnDish(valerie.member.id, dish.id);
+    expect((await repository.listCookedDishes(mia.group.id))[0].learners).toEqual([]);
+  });
+
+  it("keeps a friend's version linked to the dish it was made from", async () => {
+    const { repository, valerieSession: valerie, miaSession: mia } = await setup();
+    const original = await repository.addCookedDish({ groupId: mia.group.id, memberId: mia.member.id, ...stew, photoFiles: ["a.jpg"] });
+    const version = await repository.addCookedDish({ groupId: mia.group.id, memberId: valerie.member.id, ...stew, basedOn: original.id, photoFiles: ["b.jpg"] });
+    expect(version.basedOn).toBe(original.id);
+    expect(original.basedOn).toBeUndefined();
+    await expect(
+      repository.addCookedDish({ groupId: mia.group.id, memberId: valerie.member.id, ...stew, basedOn: "gone", photoFiles: ["c.jpg"] }),
+    ).rejects.toThrow("deleted");
+
+    await repository.learnDish(mia.group.id, valerie.member.id, original.id);
+    await repository.deleteCookedDish(original.id, mia.member.id);
+    expect(await database.query("SELECT * FROM cooked_dish_learners")).toEqual([]);
+    expect((await repository.listCookedDishes(mia.group.id)).map((dish) => dish.name)).toEqual(["Tomato beef stew"]);
+  });
+
+  it("lets only the cook delete a dish, handing back its photos to remove", async () => {
+    const { repository, valerieSession: valerie, miaSession: mia } = await setup();
+    const dish = await repository.addCookedDish({ groupId: mia.group.id, memberId: mia.member.id, ...stew, photoFiles: ["a.jpg"] });
+    expect(await repository.deleteCookedDish(dish.id, valerie.member.id)).toEqual({ deleted: false });
+    expect(await repository.deleteCookedDish(dish.id, mia.member.id)).toEqual({ deleted: true, photoFiles: ["a.jpg"] });
+    expect(await repository.listCookedDishes(mia.group.id)).toEqual([]);
+  });
+});
+
+describe("lists in Want to go", () => {
+  it("keeps the group's lists, each place on any of them, and only the group's", async () => {
+    const { repository, group, valerieSession: valerie, miaSession: mia } = await setup();
+    const trip = await repository.createPlaceList(group.id, " Chicago trip ");
+    await expect(repository.createPlaceList(group.id, "chicago TRIP")).rejects.toThrow("already a list");
+    await expect(repository.createPlaceList(group.id, "  ")).rejects.toThrow(InputError);
+    const dates = await repository.createPlaceList(group.id, "Date nights");
+    const { placeId } = await repository.wantToGo(group.id, mia.member.id, { place: { name: "Kasama", city: "Chicago" } });
+
+    expect(await repository.setPlaceLists(group.id, placeId, [trip.id, dates.id])).toBe(true);
+    expect(await repository.setPlaceLists(group.id, "unknown-place", [trip.id])).toBe(false);
+    await expect(repository.setPlaceLists(group.id, placeId, ["another-groups-list"])).rejects.toThrow(InputError);
+    expect((await repository.listPlaceLists(group.id)).map((list) => [list.name, list.placeIds])).toEqual([
+      ["Chicago trip", [placeId]],
+      ["Date nights", [placeId]],
+    ]);
+
+    await repository.setPlaceLists(group.id, placeId, [dates.id]);
+    expect(await repository.renamePlaceList(group.id, trip.id, "Chicago, December")).toBe(true);
+    expect(await repository.renamePlaceList("another-group", trip.id, "Mine now")).toBe(false);
+    await repository.deletePlaceList(group.id, dates.id);
+    expect(await repository.listPlaceLists(group.id)).toMatchObject([{ name: "Chicago, December", placeIds: [] }]);
+    expect(await repository.listSaved(valerie.group.id)).toHaveLength(1);
+
+    const sam = await repository.createUser("user-sam", "Sam");
+    const { group: other } = await repository.createGroup("Sam's group", sam);
+    expect(await repository.listPlaceLists(other.id)).toEqual([]);
+  });
+
+  it("fills a list with places already on Want to go, all at once", async () => {
+    const { repository, group, miaSession: mia } = await setup();
+    const trip = await repository.createPlaceList(group.id, "Chicago trip");
+    const ids = [];
+    for (const name of ["Kasama", "Avec", "Smyth"]) ids.push((await repository.wantToGo(group.id, mia.member.id, { place: { name, city: "Chicago" } })).placeId);
+    expect(await repository.setListPlaces(group.id, trip.id, [ids[0], ids[1]])).toBe(true);
+    expect((await repository.listPlaceLists(group.id))[0].placeIds.sort()).toEqual([ids[0], ids[1]].sort());
+    await repository.setListPlaces(group.id, trip.id, [ids[1], ids[2]]);
+    expect((await repository.listPlaceLists(group.id))[0].placeIds.sort()).toEqual([ids[1], ids[2]].sort());
+    await expect(repository.setListPlaces(group.id, trip.id, ["not-on-want-to-go"])).rejects.toThrow(InputError);
+    expect(await repository.setListPlaces("another-group", trip.id, [])).toBe(false);
+  });
+});
+
+describe("votes on where to eat", () => {
+  it("lets friends vote once each, change their vote, and the starter end it", async () => {
+    const { repository, group, valerieSession: valerie, miaSession: mia } = await setup();
+    const ids = [];
+    for (const name of ["Kasama", "Avec", "Smyth"]) ids.push((await repository.wantToGo(group.id, mia.member.id, { place: { name, city: "Chicago" } })).placeId);
+    await expect(repository.createPoll(group.id, mia.member.id, { placeIds: [ids[0]], hours: 1 })).rejects.toThrow("Pick 2 to 12");
+    await expect(repository.createPoll(group.id, mia.member.id, { placeIds: ids, hours: 5 })).rejects.toThrow(InputError);
+    await expect(repository.createPoll(group.id, mia.member.id, { placeIds: [ids[0], "not-saved"], hours: 1 })).rejects.toThrow(InputError);
+    const poll = await repository.createPoll(group.id, mia.member.id, { placeIds: ids, hours: 3, question: " " });
+    expect(poll).toMatchObject({ question: "Where should we eat?", member: { name: "Mia" }, votes: [] });
+    expect(poll.options.map((place) => place.name)).toEqual(["Kasama", "Avec", "Smyth"]);
+
+    await repository.votePoll(group.id, valerie.member.id, poll.id, ids[1]);
+    await repository.votePoll(group.id, valerie.member.id, poll.id, ids[2]);
+    await repository.votePoll(group.id, mia.member.id, poll.id, ids[2]);
+    await expect(repository.votePoll(group.id, mia.member.id, poll.id, "not-an-option")).rejects.toThrow(InputError);
+    expect(await repository.votePoll("another-group", mia.member.id, poll.id, ids[0])).toBe(false);
+    const counted = (await repository.listPolls(group.id))[0];
+    expect(counted.votes.map((vote) => `${vote.member.name}:${vote.placeId}`).sort()).toEqual([`Mia:${ids[2]}`, `Valerie:${ids[2]}`]);
+
+    await repository.votePoll(group.id, mia.member.id, poll.id, null);
+    expect((await repository.listPolls(group.id))[0].votes).toHaveLength(1);
+    expect(await repository.endPoll(group.id, valerie.member.id, poll.id)).toBe(false);
+    expect(await repository.endPoll(group.id, mia.member.id, poll.id)).toBe(true);
+    await expect(repository.votePoll(group.id, valerie.member.id, poll.id, ids[0])).rejects.toThrow("ended");
+    expect((await repository.listPolls(group.id))[0].endedAt).toBeDefined();
   });
 });

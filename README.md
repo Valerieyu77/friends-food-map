@@ -54,8 +54,20 @@ The same settings (Supabase and the push keys) are stored in the Vercel project 
 npx vercel deploy --prod
 ```
 
+## Restaurant data
+
+The known places come from Overture Maps (https://overturemaps.org), which publishes a new release about once a month. To refresh them, change `RELEASE` in `scripts/extract_overture_places.py` to the newest one, then:
+
+```bash
+pip install duckdb
+python3 scripts/extract_overture_places.py
+npm run import-places
+```
+
+The first writes `data/overture-food-places.jsonl` (about 37,000 places, not in git); the second replaces the places in the database named by `DATABASE_URL` in `.env`.
+
 ## Notes
 
 - Avatar stickers are Fluent Emoji 3D images from Microsoft's fluentui-emoji repository (MIT license; see `public/stickers/LICENSE.txt`), resized to 128 pixels.
-- Place search uses the free OpenStreetMap-based service at photon.komoot.io. It finds most well-known places but misses some small ones, so you can always add a place by name.
+- Place search asks two sources at once and lists each place once: the free OpenStreetMap-based service at photon.komoot.io, and Food Map's own copy of the food and drink places in the Chicago area and Champaign-Urbana from Overture Maps' free places data (table `known_places`). Neither has every restaurant, so you can always add a place by name.
 - The phone shares its location only on https pages, which the live site is; search uses it to show nearby places first.

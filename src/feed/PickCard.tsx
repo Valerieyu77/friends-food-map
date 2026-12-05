@@ -2,11 +2,12 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { stickerUrl } from "../../shared/avatars.js";
 import { cuisineById } from "../../shared/cuisines.js";
-import type { Entry } from "../../shared/types.js";
+import type { Entry, Member, SavedPlace } from "../../shared/types.js";
 import { cuisineSticker, cuisineTint } from "../cuisineArt.js";
-import { groupReactions } from "../reactionSummary.js";
 import { Avatar } from "../screens/Avatar.js";
+import { Icon } from "../shell/Icon.js";
 import { timeAgo } from "../time.js";
+import { ReactionFaces } from "./ReactionFaces.js";
 import { ScoreBadge } from "./ScoreBadge.js";
 
 // Heights of the top part of a card, in pixels; the grid also uses them to keep its columns level.
@@ -25,7 +26,8 @@ interface PlaceArtProps {
   photo: string | undefined;
   photoAlt: string;
   cuisine: string | undefined;
-  score: number;
+  /** Missing for a place nobody has rated yet, which shows no score. */
+  score?: number;
   scoreLabel?: string;
   /** The same height with or without a photo, for a row of small cards; otherwise photos get more room. */
   height?: number;
@@ -33,7 +35,7 @@ interface PlaceArtProps {
   children?: ReactNode;
 }
 
-/** The top of a card: a photo, or the cuisine's sticker on its tint, with the score in a white pill. */
+/** The top of a card: a photo, or the cuisine's sticker on its tint, with the score (if any) in a white pill. */
 export function PlaceArt({ photo, photoAlt, cuisine, score, scoreLabel, height, children }: PlaceArtProps) {
   const sticker = cuisineSticker(cuisine);
   return (
@@ -45,7 +47,7 @@ export function PlaceArt({ photo, photoAlt, cuisine, score, scoreLabel, height, 
       ) : (
         <span className="pick-emoji" aria-hidden="true">{cuisineById(cuisine)?.emoji ?? "🍽️"}</span>
       )}
-      <ScoreBadge score={score} label={scoreLabel} size="small" />
+      {score !== undefined && <ScoreBadge score={score} label={scoreLabel} size="small" />}
       {children}
     </div>
   );
@@ -62,7 +64,6 @@ interface PickCardProps {
 export function PickCard({ entry, myMemberId, showWho = true }: PickCardProps) {
   const { place, member } = entry;
   const firstLine = entry.note?.split("\n")[0].trim();
-  const reactions = groupReactions(entry.reactions, myMemberId).filter((group) => group.members.length > 0);
 
   return (
     <Link to={`/places/${place.id}`} className="pick-card">
@@ -79,12 +80,44 @@ export function PickCard({ entry, myMemberId, showWho = true }: PickCardProps) {
         ) : (
           <span className="pick-by">{timeAgo(entry.createdAt)}</span>
         )}
-        {reactions.length > 0 && (
-          <span className="pick-reactions" aria-label={`${entry.reactions.length} ${entry.reactions.length === 1 ? "reaction" : "reactions"}`}>
-            {reactions.map((group) => <img key={group.id} src={stickerUrl(group.sticker)} alt="" width={18} height={18} />)}
-            <span aria-hidden="true">{entry.reactions.length}</span>
-          </span>
-        )}
+        <ReactionFaces reactions={entry.reactions} myMemberId={myMemberId} />
+      </div>
+    </Link>
+  );
+}
+
+/** How tall a card with a photo and no note is. */
+export const PHOTO_CARD_HEIGHT = PHOTO_HEIGHT + TEXT_HEIGHT;
+
+/** How tall a want-to-go card is: the tile and the text under it. */
+export function wishCardHeight(saved: SavedPlace): number {
+  return (saved.photoUrls.length > 0 ? PHOTO_HEIGHT : TILE_HEIGHT) + TEXT_HEIGHT;
+}
+
+interface WishNewsCardProps {
+  saved: SavedPlace;
+  /** Who added it; missing when they have left the group. */
+  member: Member | undefined;
+  myMemberId: string;
+}
+
+/** Someone adding a place to Want to go, as a card among friends' ratings. Opens the place's page. */
+export function WishNewsCard({ saved, member, myMemberId }: WishNewsCardProps) {
+  const { place } = saved;
+  const name = saved.memberId === myMemberId ? "You" : (member?.name ?? "A friend");
+  return (
+    <Link to={`/places/${place.id}`} className="pick-card">
+      <PlaceArt photo={saved.photoUrls[0]} photoAlt={`${name}'s photo of ${place.name}`} cuisine={place.cuisine}>
+        <span className="news-badge"><Icon name="bookmark" size={14} />Want to go</span>
+      </PlaceArt>
+      <div className="pick-text">
+        <strong>{place.name}</strong>
+        {place.city && <span className="meta">{place.city}</span>}
+        <span className="pick-by">
+          <Avatar name={member?.name ?? name} avatar={member?.avatar} size={20} />
+          <span className="pick-by-name">{name}</span>
+          <span>· {timeAgo(saved.savedAt)}</span>
+        </span>
       </div>
     </Link>
   );

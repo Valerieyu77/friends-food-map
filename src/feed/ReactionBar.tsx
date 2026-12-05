@@ -1,25 +1,31 @@
 import { useState } from "react";
 import { stickerUrl } from "../../shared/avatars.js";
-import type { Entry } from "../../shared/types.js";
+import type { ReactionId } from "../../shared/reactions.js";
+import type { Reaction } from "../../shared/types.js";
 import { useGroupData } from "../groupData.js";
 import { groupReactions, reactorNames } from "../reactionSummary.js";
 import { Avatar } from "../screens/Avatar.js";
 
 const FACES = 3;
 
+interface ReactionBarProps {
+  reactions: Reaction[];
+  isMine: boolean;
+  onToggle: (reaction: ReactionId) => void;
+}
+
 /**
- * Friends' reactions to a rating. On a friend's rating every reaction is a button to add or take back;
+ * Friends' reactions to a rating or a dish. On a friend's every reaction is a button to add or take back;
  * on your own you only see the ones friends left. Tapping who reacted lists the names under each one.
  */
-export function ReactionBar({ entry }: { entry: Entry }) {
-  const { session, toggleReaction } = useGroupData();
+export function ReactionBar({ reactions, isMine, onToggle }: ReactionBarProps) {
+  const { session } = useGroupData();
   const [showNames, setShowNames] = useState(false);
   const myId = session.member.id;
-  const isMine = entry.member.id === myId;
-  const groups = groupReactions(entry.reactions, myId);
+  const groups = groupReactions(reactions, myId);
   const shown = isMine ? groups.filter((group) => group.members.length > 0) : groups;
   if (shown.length === 0) return null;
-  const people = [...new Map(entry.reactions.map((item) => [item.member.id, item.member])).values()];
+  const people = [...new Map(reactions.map((item) => [item.member.id, item.member])).values()];
 
   return (
     <div className="reactions">
@@ -43,7 +49,7 @@ export function ReactionBar({ entry }: { entry: Entry }) {
               aria-pressed={group.mine}
               aria-label={label}
               title={group.label}
-              onClick={() => toggleReaction(entry, group.id)}
+              onClick={() => onToggle(group.id)}
             >
               {content}
             </button>
@@ -57,7 +63,7 @@ export function ReactionBar({ entry }: { entry: Entry }) {
               <Avatar key={member.id} name={member.name} avatar={member.avatar} size={20} />
             ))}
           </span>
-          {reactorNames(entry.reactions, myId)} reacted
+          {reactorNames(reactions, myId)} reacted
         </button>
       )}
       {showNames && (

@@ -7,8 +7,11 @@ import {
   friendFavorites,
   entryFacts,
   friendScores,
+  newestFriendReviews,
   pinsFromPlaces,
   placeDetails,
+  placesBounds,
+  busiestArea,
   placeDishes,
   rankPlaces,
   searchCenter,
@@ -29,6 +32,33 @@ function entry(id: string, placeId: string, rating: number, coordinates = true, 
     reactions: [],
   };
 }
+
+describe("busiestArea", () => {
+  it("keeps the area with the most places, leaving out a far one", () => {
+    const loop = { lat: 41.88, lon: -87.63 };
+    const wicker = { lat: 41.91, lon: -87.68 };
+    const pilsen = { lat: 41.86, lon: -87.66 };
+    const naperville = { lat: 41.75, lon: -88.15 };
+    expect(busiestArea([naperville, loop, wicker, pilsen])).toEqual([loop, wicker, pilsen]);
+  });
+
+  it("keeps a lone place, and nothing for no places", () => {
+    expect(busiestArea([{ lat: 41.88, lon: -87.63 }])).toHaveLength(1);
+    expect(busiestArea([])).toEqual([]);
+  });
+});
+
+describe("placesBounds", () => {
+  it("boxes every pin, west and south first", () => {
+    const pins = pinsFromEntries([entry("a", "chicago", 8), entry("b", "champaign", 7)]);
+    pins[1].place = { ...pins[1].place, lat: 40.11, lon: -88.23 };
+    expect(placesBounds(pins)).toEqual([[-88.23, 40.11], [-87.63, 41.88]]);
+  });
+
+  it("is a single point for a single pin", () => {
+    expect(placesBounds(pinsFromEntries([entry("a", "chicago", 8)]))).toEqual([[-87.63, 41.88], [-87.63, 41.88]]);
+  });
+});
 
 describe("pinsFromPlaces", () => {
   it("puts two friends' entries for the same place on one pin with their average", () => {
@@ -56,13 +86,32 @@ describe("friendScores", () => {
     ]);
   });
 
-  it("averages a friend who rated the same place twice into one score", () => {
-    const again = { ...entry("a2", "goat", 8), member: { id: "member-a", name: "Friend a" } };
-    const [summary] = summarizePlaces([entry("a", "goat", 9), entry("b", "goat", 6), again]);
+  it("uses a friend's newest score when they rated the same place twice", () => {
+    const newer = { ...entry("a2", "goat", 8), member: { id: "member-a", name: "Friend a" } };
+    const [summary] = summarizePlaces([newer, entry("b", "goat", 6), entry("a", "goat", 4)]);
     expect(friendScores(summary)).toEqual([
-      { member: { id: "member-a", name: "Friend a" }, rating: 8.5 },
+      { member: { id: "member-a", name: "Friend a" }, rating: 8 },
       { member: { id: "member-b", name: "Friend b" }, rating: 6 },
     ]);
+  });
+});
+
+describe("summarizePlaces", () => {
+  it("counts each friend once, with their newest score, so the place's score matches its friends' scores", () => {
+    const newer = { ...entry("a2", "goat", 8), member: { id: "member-a", name: "Friend a" } };
+    const [summary] = summarizePlaces([newer, entry("b", "goat", 10), entry("a", "goat", 4)]);
+    expect(summary.averageRating).toBe(9);
+    expect(summary.friendCount).toBe(2);
+    expect(summary.entries).toHaveLength(3);
+  });
+});
+
+describe("newestFriendReviews", () => {
+  it("keeps each friend's newest review and puts the ones with a note first", () => {
+    const newer = { ...entry("a2", "goat", 8), member: { id: "member-a", name: "Friend a" } };
+    const withNote = { ...entry("b", "goat", 6), note: "Get the noodles" };
+    const [summary] = summarizePlaces([newer, entry("a", "goat", 4), withNote]);
+    expect(newestFriendReviews(summary).map((review) => review.id)).toEqual(["b", "a2"]);
   });
 });
 
@@ -158,6 +207,13 @@ describe("rankPlaces", () => {
 
   it("ranks every place, typed-by-hand ones too, best average first, ties to the place more friends rated", () => {
     expect(ids(rankPlaces(places, null))).toEqual(["au-cheval", "dumplings", "zorbas", "goat"]);
+  });
+
+  it("breaks a tie in score and friends with the place rated most recently", () => {
+    // Entries come newest first, as the server sends them.
+    const newer = { ...entry("n", "zebra-tacos", 10), createdAt: "2026-11-30T12:00:00.000Z" };
+    const older = { ...entry("o", "alpha-grill", 10), createdAt: "2026-11-01T12:00:00.000Z" };
+    expect(ids(rankPlaces(summarizePlaces([newer, older]), null))).toEqual(["zebra-tacos", "alpha-grill"]);
   });
 
   it("ranks only one cuisine when one is chosen", () => {

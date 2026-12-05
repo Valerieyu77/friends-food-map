@@ -34,7 +34,7 @@ export function ResetPassword({ onDone }: { onDone: () => void }) {
     return (
       <main className="page stack">
         <h1>Password changed</h1>
-        <p className="lead">Log in with your new password.</p>
+        <p className="lead">You're logged out on every device, and phone notifications are off. Log in with your new password, then turn notifications back on in your profile if you want them.</p>
         <button type="button" onClick={onDone}>Go to log in</button>
       </main>
     );

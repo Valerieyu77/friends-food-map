@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { formatMiles, milesBetween } from "../../shared/distance.js";
 import type { Coordinates } from "../../shared/distance.js";
+import { placeKindById } from "../../shared/placeKinds.js";
 import type { PlaceInput } from "../../shared/types.js";
 import * as api from "../api.js";
 import { findCurrentLocation } from "../location.js";
@@ -20,13 +21,13 @@ interface PlaceSearchProps {
   /** Where to search when the phone's location is off. */
   searchAround: Coordinates;
   onPick: (place: PlaceInput) => void;
-  /** Shown as "Can't find it? Add it by name" under the results; gets what was typed so far. */
-  onTypeByHand?: (typed: string) => void;
+  /** Shown as "Can't find it? Add it by address" under the results; gets what was typed so far. */
+  onAddByAddress?: (typed: string) => void;
   label?: string;
 }
 
 /** A search box for restaurants, nearest first, with the results to tap. */
-export function PlaceSearch({ searchAround, onPick, onTypeByHand, label = "Where did you go?" }: PlaceSearchProps) {
+export function PlaceSearch({ searchAround, onPick, onAddByAddress, label = "Where did you go?" }: PlaceSearchProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<PlaceInput[]>([]);
   const [searching, setSearching] = useState(false);
@@ -98,7 +99,7 @@ export function PlaceSearch({ searchAround, onPick, onTypeByHand, label = "Where
       {searching && <p className="hint">Searching…</p>}
       {searchError && <p className="error">{searchError}</p>}
       {!searching && !searchError && query.trim().length >= 2 && results.length === 0 && (
-        <p className="hint">Nothing found. Check the spelling, add the city{onTypeByHand ? ", or add it by name below" : ""}.</p>
+        <p className="hint">Nothing found. Check the spelling, add the city{onAddByAddress ? ", or add it by its address below" : ""}.</p>
       )}
       <ul className="results">
         {results.map((result) => {
@@ -110,15 +111,16 @@ export function PlaceSearch({ searchAround, onPick, onTypeByHand, label = "Where
                   <strong>{result.name}</strong>
                   {distance && <span className="distance">{distance}</span>}
                 </span>
-                <span>{describePlace(result)}</span>
+                <span>{[placeKindById(result.kind)?.label, describePlace(result)].filter(Boolean).join(" · ")}</span>
               </button>
             </li>
           );
         })}
       </ul>
-      {onTypeByHand && (
-        <button type="button" className="link" onClick={() => onTypeByHand(query.trim())}>
-          Can't find it? Add it by name
+      {results.length > 0 && <p className="hint source-note">Places from Overture Maps and OpenStreetMap.</p>}
+      {onAddByAddress && (
+        <button type="button" className="link" onClick={() => onAddByAddress(query.trim())}>
+          Can't find it? Add it by address
         </button>
       )}
     </div>

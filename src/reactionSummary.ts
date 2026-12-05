@@ -21,8 +21,13 @@ export function groupReactions(reactions: Reaction[], myMemberId: string): React
 
 /** Who reacted, each once: "You, Ana and Ben". */
 export function reactorNames(reactions: Reaction[], myMemberId: string): string {
+  return peopleNames(reactions.map((item) => item.member), myMemberId);
+}
+
+/** People, each once and you first: "You, Ana and Ben". */
+export function peopleNames(members: Member[], myMemberId: string): string {
   const people = new Map<string, string>();
-  for (const { member } of reactions) people.set(member.id, member.name);
+  for (const member of members) people.set(member.id, member.name);
   const names = [...people.entries()]
     .sort(([first], [second]) => Number(second === myMemberId) - Number(first === myMemberId))
     .map(([id, name]) => (id === myMemberId ? "You" : name));

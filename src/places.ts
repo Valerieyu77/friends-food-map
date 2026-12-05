@@ -1,5 +1,6 @@
 import type { CuisineId } from "../shared/cuisines.js";
 import { priceText } from "../shared/prices.js";
+import { milesBetween } from "../shared/distance.js";
 import type { Coordinates } from "../shared/distance.js";
 import type { Entry, Member, Place } from "../shared/types.js";
 
@@ -7,7 +8,10 @@ import type { Entry, Member, Place } from "../shared/types.js";
 export interface PlaceSummary {
   place: Place;
   entries: Entry[];
+  /** The average of each friend's newest score, so a friend who came back still counts once. */
   averageRating: number;
+  /** How many friends rated it. */
+  friendCount: number;
 }
 
 /** One pin on the map: a place summary whose place has coordinates. */
@@ -15,16 +19,23 @@ export interface PlacePin extends PlaceSummary {
   place: Place & { lat: number; lon: number };
 }
 
+/** Each friend's newest entry. Entries are newest first, so the first one seen from a friend is their newest. */
+function newestPerFriend(entries: Entry[]): Entry[] {
+  return entries.filter((entry, index) => entries.findIndex((other) => other.member.id === entry.member.id) === index);
+}
+
 /** Groups entries by place, newest place first. */
 export function summarizePlaces(entries: Entry[]): PlaceSummary[] {
   const byPlace = new Map<string, PlaceSummary>();
   for (const entry of entries) {
-    const summary = byPlace.get(entry.place.id) ?? { place: entry.place, entries: [], averageRating: 0 };
+    const summary = byPlace.get(entry.place.id) ?? { place: entry.place, entries: [], averageRating: 0, friendCount: 0 };
     summary.entries.push(entry);
     byPlace.set(entry.place.id, summary);
   }
   for (const summary of byPlace.values()) {
-    summary.averageRating = summary.entries.reduce((total, entry) => total + entry.rating, 0) / summary.entries.length;
+    const newest = newestPerFriend(summary.entries);
+    summary.averageRating = newest.reduce((total, entry) => total + entry.rating, 0) / newest.length;
+    summary.friendCount = newest.length;
   }
   return [...byPlace.values()];
 }
@@ -35,18 +46,15 @@ export interface FriendScore {
   rating: number;
 }
 
-/** Each friend who rated a place, once, in the order they first rated it; two ratings by one friend are averaged. */
+/** Each friend who rated a place, once, with their newest score; whoever rated most recently comes first. */
 export function friendScores(summary: PlaceSummary): FriendScore[] {
-  const byMember = new Map<string, { member: Member; ratings: number[] }>();
-  for (const entry of summary.entries) {
-    const scores = byMember.get(entry.member.id) ?? { member: entry.member, ratings: [] };
-    scores.ratings.push(entry.rating);
-    byMember.set(entry.member.id, scores);
-  }
-  return [...byMember.values()].map(({ member, ratings }) => ({
-    member,
-    rating: ratings.reduce((total, rating) => total + rating, 0) / ratings.length,
-  }));
+  return newestPerFriend(summary.entries).map((entry) => ({ member: entry.member, rating: entry.rating }));
+}
+
+/** Each friend's newest review of a place, the ones with a note first so a short list has words in it. */
+export function newestFriendReviews(summary: PlaceSummary): Entry[] {
+  const newest = newestPerFriend(summary.entries);
+  return [...newest.filter((entry) => entry.note), ...newest.filter((entry) => !entry.note)];
 }
 
 /** "$$ · Would go again" or "$23 per person · Would go again" from one review, or undefined when neither was given. */
@@ -130,6 +138,38 @@ function isPin(summary: PlaceSummary): summary is PlacePin {
   return summary.place.lat !== undefined && summary.place.lon !== undefined;
 }
 
+/** The smallest box around the pins, as [[west, south], [east, north]]; a single pin is a box of one point. */
+export function placesBounds(pins: PlacePin[]): [[number, number], [number, number]] {
+  return spotsBounds(pins.map((pin) => pin.place));
+}
+
+/** The smallest box around some spots, as [[west, south], [east, north]]. */
+export function spotsBounds(spots: Coordinates[]): [[number, number], [number, number]] {
+  const lons = spots.map((spot) => spot.lon);
+  const lats = spots.map((spot) => spot.lat);
+  return [
+    [Math.min(...lons), Math.min(...lats)],
+    [Math.max(...lons), Math.max(...lats)],
+  ];
+}
+
+// How far around a place counts as the same area, such as one city and its nearby neighborhoods.
+const AREA_MILES = 10;
+
+/**
+ * The spots in the busiest area: those around the spot with the most others within `radiusMiles`. A map opens on them,
+ * so a trip's restaurants show close up rather than with one far-off place pulling the view out.
+ */
+export function busiestArea(spots: Coordinates[], radiusMiles = AREA_MILES): Coordinates[] {
+  const around = (center: Coordinates) => spots.filter((spot) => milesBetween(center, spot) <= radiusMiles);
+  let best: Coordinates[] = [];
+  for (const spot of spots) {
+    const near = around(spot);
+    if (near.length > best.length) best = near;
+  }
+  return best;
+}
+
 /** The places that go on the map. Places typed by hand have no coordinates and are left off. */
 export function pinsFromPlaces(places: PlaceSummary[]): PlacePin[] {
   return places.filter(isPin);
@@ -137,15 +177,18 @@ export function pinsFromPlaces(places: PlaceSummary[]): PlacePin[] {
 
 /**
  * The group's ranking, best average first; with a cuisine, only places of that cuisine.
- * Ties go to the place more friends rated, then alphabetically.
+ * Ties go to the place more friends rated, then the one rated most recently, then alphabetically.
  */
 export function rankPlaces(places: PlaceSummary[], cuisine: CuisineId | null): PlaceSummary[] {
+  // Entries are newest first, so a place's first entry is its latest rating.
+  const latest = (summary: PlaceSummary) => summary.entries[0]?.createdAt ?? "";
   return places
     .filter((summary) => cuisine === null || summary.place.cuisine === cuisine)
     .sort(
       (first, second) =>
         second.averageRating - first.averageRating ||
-        second.entries.length - first.entries.length ||
+        second.friendCount - first.friendCount ||
+        latest(second).localeCompare(latest(first)) ||
         first.place.name.localeCompare(second.place.name),
     );
 }
@@ -153,8 +196,8 @@ export function rankPlaces(places: PlaceSummary[], cuisine: CuisineId | null): P
 const FAVORITE_SCORE = 8;
 
 /**
- * Places your friends love and you have not rated yet: every friend who rated it gave it
- * `minimum` or more on average. Best average first.
+ * Places your friends love and you have not rated yet: the group's score is `minimum` or more.
+ * Best score first.
  */
 export function friendFavorites(places: PlaceSummary[], myMemberId: string, minimum = FAVORITE_SCORE): PlaceSummary[] {
   return rankPlaces(

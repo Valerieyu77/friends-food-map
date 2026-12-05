@@ -7,6 +7,7 @@ import * as api from "../api.js";
 import { CuisinePicker } from "./CuisinePicker.js";
 import { DishesEditor, finishDishes } from "./DishesEditor.js";
 import type { DishDraft } from "./DishesEditor.js";
+import { AddressPlace } from "./AddressPlace.js";
 import { PhotoPicker, photoPayload } from "./PhotoPicker.js";
 import type { PhotoItem } from "./PhotoPicker.js";
 import { PlaceSearch, describePlace } from "./PlaceSearch.js";
@@ -24,9 +25,8 @@ interface AddEntryProps {
 
 export function AddEntry({ searchAround, startPlace, onCancel, onPosted }: AddEntryProps) {
   const [place, setPlace] = useState<PlaceInput | null>(startPlace ?? null);
-  const [typingByHand, setTypingByHand] = useState(false);
-  const [handName, setHandName] = useState("");
-  const [handCity, setHandCity] = useState("");
+  // What was typed into the search when someone chose to add the place by its address; null while searching.
+  const [addressName, setAddressName] = useState<string | null>(null);
   const [cuisine, setCuisine] = useState<CuisineId | null>(startPlace?.cuisine ?? null);
   const [rating, setRating] = useState<number | null>(null);
   const [price, setPrice] = useState<number | null>(null);
@@ -40,8 +40,7 @@ export function AddEntry({ searchAround, startPlace, onCancel, onPosted }: AddEn
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const chosen = typingByHand ? { name: handName.trim(), city: handCity.trim() || undefined } : place;
-    if (!chosen?.name) {
+    if (!place?.name) {
       setError("Choose a place first.");
       return;
     }
@@ -65,7 +64,7 @@ export function AddEntry({ searchAround, startPlace, onCancel, onPosted }: AddEn
     setPosting(true);
     setError(null);
     try {
-      onPosted(await api.addEntry({ place: chosen, cuisine, rating, note, price, priceAmount, wouldReturn, dishes, photos: upload.photos }));
+      onPosted(await api.addEntry({ place, cuisine, rating, note, price, priceAmount, wouldReturn, dishes, photos: upload.photos }));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not post. Try again.");
       setPosting(false);
@@ -79,7 +78,7 @@ export function AddEntry({ searchAround, startPlace, onCancel, onPosted }: AddEn
         <button type="button" className="link" onClick={onCancel}>Cancel</button>
       </header>
       <form onSubmit={submit} className="stack">
-        {place && !typingByHand ? (
+        {place ? (
           <div className="chosen">
             <div>
               <strong>{place.name}</strong>
@@ -87,26 +86,24 @@ export function AddEntry({ searchAround, startPlace, onCancel, onPosted }: AddEn
             </div>
             <button type="button" className="link" onClick={() => setPlace(null)}>Change</button>
           </div>
-        ) : typingByHand ? (
-          <>
-            <label>
-              Place name
-              <input value={handName} onChange={(event) => setHandName(event.target.value)} maxLength={120} />
-            </label>
-            <label>
-              <span>City <span className="optional">optional</span></span>
-              <input value={handCity} onChange={(event) => setHandCity(event.target.value)} maxLength={80} />
-            </label>
-            <button type="button" className="link" onClick={() => setTypingByHand(false)}>Search for it instead</button>
-          </>
+        ) : addressName !== null ? (
+          <AddressPlace
+            startName={addressName}
+            onConfirm={(found) => {
+              setPlace(found);
+              setAddressName(null);
+            }}
+            onSearchInstead={() => setAddressName(null)}
+          />
         ) : (
           <PlaceSearch
             searchAround={searchAround}
-            onPick={setPlace}
-            onTypeByHand={(typed) => {
-              setTypingByHand(true);
-              setHandName(typed);
+            onPick={(chosen) => {
+              setPlace(chosen);
+              // The cuisine the place's data suggests, unless one is already picked.
+              if (chosen.cuisine) setCuisine((current) => current ?? chosen.cuisine!);
             }}
+            onAddByAddress={setAddressName}
           />
         )}
 

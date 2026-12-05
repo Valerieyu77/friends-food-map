@@ -1,7 +1,10 @@
+import type { CookedDish, DifficultyId, VerdictId } from "../shared/cookedDishes.js";
+import type { Poll } from "../shared/polls.js";
 import type { CuisineId } from "../shared/cuisines.js";
 import type { Coordinates } from "../shared/distance.js";
+import type { PlaceKind } from "../shared/placeKinds.js";
 import type { ReactionId } from "../shared/reactions.js";
-import type { Account, Dish, Entry, Group, JoinPreview, NotificationSettings, PlaceInput, SavedPlace, Session, User } from "../shared/types.js";
+import type { Account, Dish, Entry, Group, JoinPreview, NotificationSettings, PlaceInput, PlaceList, SavedPlace, Session, User } from "../shared/types.js";
 import { loadAccountToken, loadOpenGroup } from "./session.js";
 
 export class ApiError extends Error {
@@ -78,6 +81,9 @@ export const leaveGroup = () => request<void>("/api/group/leave", post({}));
 
 export const removeMember = (memberId: string) => request<void>(`/api/group/members/${memberId}/remove`, post({}));
 
+/** Lets someone you removed join again with the invite link. */
+export const letBackIn = (memberId: string) => request<void>(`/api/group/members/${memberId}/let-back-in`, post({}));
+
 export const newInviteLink = () => request<{ inviteCode: string }>("/api/group/invite", post({}));
 
 export function searchPlaces(query: string, near?: Coordinates) {
@@ -106,6 +112,24 @@ export interface EntryDetails {
 export const addEntry = (entry: EntryDetails & { place: PlaceInput; cuisine: CuisineId; photos: string[] }) =>
   request<Entry>("/api/entries", post(entry));
 
+/** Finds a US street address on the map, for a place the search does not know. */
+export const findAddress = (name: string, address: string) =>
+  request<PlaceInput>(`/api/places/address?${new URLSearchParams({ name, address })}`);
+
+/** A place's details as someone in the group fixes them; a missing pin keeps the old one. */
+export interface PlaceChanges {
+  name: string;
+  address: string | null;
+  city: string | null;
+  lat: number | null;
+  lon: number | null;
+  kind: PlaceKind | null;
+  cuisine: CuisineId | null;
+}
+
+export const updatePlace = (placeId: string, changes: PlaceChanges) =>
+  request<void>(`/api/places/${placeId}`, { method: "PUT", body: JSON.stringify(changes) });
+
 export const setCuisine = (placeId: string, cuisine: CuisineId) =>
   request<void>(`/api/places/${placeId}/cuisine`, { method: "PUT", body: JSON.stringify({ cuisine }) });
 
@@ -116,6 +140,40 @@ export const updateEntry = (id: string, changes: EntryChanges) =>
   request<Entry>(`/api/entries/${id}`, { method: "PUT", body: JSON.stringify(changes) });
 
 export const deleteEntry = (id: string) => request<void>(`/api/entries/${id}`, { method: "DELETE" });
+
+/** A dish to share in Kitchen; photos are JPEG data URLs. */
+export interface DishDetails {
+  name: string;
+  verdict: VerdictId;
+  note: string;
+  minutes: number;
+  difficulty: DifficultyId;
+  cuisine: CuisineId | null;
+  /** The friend's dish this is a version of (I made it too), or null. */
+  basedOn: string | null;
+  photos: string[];
+}
+
+export const fetchDishes = () => request<CookedDish[]>("/api/dishes");
+
+export const shareDish = (details: DishDetails) => request<CookedDish>("/api/dishes", post(details));
+
+export const reactToDish = (dishId: string, reaction: ReactionId) =>
+  request<void>(`/api/dishes/${dishId}/reactions/${reaction}`, { method: "PUT" });
+
+export const unreactToDish = (dishId: string, reaction: ReactionId) =>
+  request<void>(`/api/dishes/${dishId}/reactions/${reaction}`, { method: "DELETE" });
+
+/** Teach me, or taking it back. */
+export const learnDish = (dishId: string) => request<void>(`/api/dishes/${dishId}/learn`, { method: "PUT" });
+
+export const unlearnDish = (dishId: string) => request<void>(`/api/dishes/${dishId}/learn`, { method: "DELETE" });
+
+/** How to make your dish; empty text takes it away. */
+export const saveRecipe = (dishId: string, recipe: string) =>
+  request<CookedDish>(`/api/dishes/${dishId}/recipe`, { method: "PUT", body: JSON.stringify({ recipe }) });
+
+export const deleteDish = (id: string) => request<void>(`/api/dishes/${id}`, { method: "DELETE" });
 
 export const react = (entryId: string, reaction: ReactionId) =>
   request<void>(`/api/entries/${entryId}/reactions/${reaction}`, { method: "PUT" });
@@ -143,5 +201,43 @@ export const removeNotificationDevice = (endpoint: string) => request<void>("/ap
 export const fetchSaved = () => request<SavedPlace[]>("/api/saved");
 
 export const savePlace = (placeId: string) => request<void>(`/api/saved/${placeId}`, { method: "PUT" });
+
+/** A place to add to your want-to-go list, rated by the group or not, and its kind. */
+export interface WishDetails {
+  place: PlaceInput;
+  kind: PlaceKind | null;
+}
+
+export const wantToGo = (details: WishDetails) => request<SavedPlace>("/api/saved", post(details));
+
+/** Your photos of a want-to-go place: the saved ones to keep (by address, in order), and new ones as JPEG data URLs. */
+export const setWishPhotos = (placeId: string, photos: { keepPhotos: string[]; photos: string[] }) =>
+  request<SavedPlace>(`/api/saved/${placeId}/photos`, { method: "PUT", body: JSON.stringify(photos) });
+
+export const fetchPolls = () => request<Poll[]>("/api/polls");
+
+export const createPoll = (details: { question: string; placeIds: string[]; hours: number }) => request<Poll>("/api/polls", post(details));
+
+/** Your choice in a vote; null takes it back. */
+export const votePoll = (pollId: string, placeId: string | null) =>
+  request<void>(`/api/polls/${pollId}/vote`, { method: "PUT", body: JSON.stringify({ placeId }) });
+
+export const endPoll = (pollId: string) => request<void>(`/api/polls/${pollId}/end`, post({}));
+
+export const fetchLists = () => request<PlaceList[]>("/api/lists");
+
+export const createList = (name: string) => request<PlaceList>("/api/lists", post({ name }));
+
+export const renameList = (listId: string, name: string) => request<void>(`/api/lists/${listId}`, { method: "PUT", body: JSON.stringify({ name }) });
+
+export const deleteList = (listId: string) => request<void>(`/api/lists/${listId}`, { method: "DELETE" });
+
+/** Makes a list hold exactly these places. */
+export const setListPlaces = (listId: string, placeIds: string[]) =>
+  request<void>(`/api/lists/${listId}/places`, { method: "PUT", body: JSON.stringify({ placeIds }) });
+
+/** Puts a place on exactly these lists. */
+export const setPlaceLists = (placeId: string, listIds: string[]) =>
+  request<void>(`/api/places/${placeId}/lists`, { method: "PUT", body: JSON.stringify({ listIds }) });
 
 export const unsavePlace = (placeId: string) => request<void>(`/api/saved/${placeId}`, { method: "DELETE" });

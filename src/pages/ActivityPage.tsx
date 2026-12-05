@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { stickerUrl } from "../../shared/avatars.js";
+import { verdictText } from "../../shared/cookedDishes.js";
 import { REACTIONS } from "../../shared/reactions.js";
 import { ACTIVITY_DAYS, isNew } from "../activity.js";
 import { PlaceThumb } from "../feed/PlaceThumb.js";
@@ -12,33 +13,99 @@ import { timeAgo } from "../time.js";
 
 const SKELETON_ROWS = 4;
 
+/** Who did it, what it says, where it opens, and its picture. */
+function describe(item: ActivityItem) {
+  switch (item.kind) {
+    case "rating":
+      return {
+        who: item.entry.member,
+        link: `/places/${item.entry.place.id}`,
+        photo: item.entry.photoUrls[0],
+        cuisine: item.entry.place.cuisine,
+        text: <>rated <strong>{item.entry.place.name}</strong> {formatRating(item.entry.rating)}/10</>,
+      };
+    case "dish":
+      return {
+        who: item.dish.member,
+        link: `/kitchen/${item.dish.id}`,
+        photo: item.dish.photoUrls[0],
+        cuisine: item.dish.cuisine,
+        text: <>cooked <strong>{item.dish.name}</strong> · {verdictText(item.dish.verdict)}</>,
+      };
+    case "reaction":
+    case "dish-reaction": {
+      const reaction = REACTIONS.find((candidate) => candidate.id === item.reaction.reaction);
+      const sticker = reaction && (
+        <img className="activity-sticker" src={stickerUrl(reaction.sticker)} alt={reaction.label} title={reaction.label} width={22} height={22} />
+      );
+      return item.kind === "reaction"
+        ? {
+            who: item.reaction.member,
+            link: `/places/${item.entry.place.id}`,
+            photo: item.entry.photoUrls[0],
+            cuisine: item.entry.place.cuisine,
+            text: <>reacted {sticker} to your review of <strong>{item.entry.place.name}</strong></>,
+          }
+        : {
+            who: item.reaction.member,
+            link: `/kitchen/${item.dish.id}`,
+            photo: item.dish.photoUrls[0],
+            cuisine: item.dish.cuisine,
+            text: <>reacted {sticker} to your dish <strong>{item.dish.name}</strong></>,
+          };
+    }
+    case "learn":
+      return {
+        who: item.member,
+        link: `/kitchen/${item.dish.id}`,
+        photo: item.dish.photoUrls[0],
+        cuisine: item.dish.cuisine,
+        text: <>wants to learn your <strong>{item.dish.name}</strong>. Add how to make it.</>,
+      };
+    case "recipe":
+      return {
+        who: item.dish.member,
+        link: `/kitchen/${item.dish.id}`,
+        photo: item.dish.photoUrls[0],
+        cuisine: item.dish.cuisine,
+        text: <>shared how to make <strong>{item.dish.name}</strong></>,
+      };
+    case "poll":
+      return {
+        who: item.poll.member,
+        link: `/votes/${item.poll.id}`,
+        photo: undefined,
+        cuisine: item.poll.options[0]?.cuisine,
+        text: <>started a vote: <strong>{item.poll.question}</strong></>,
+      };
+    case "version":
+      return {
+        who: item.dish.member,
+        link: `/kitchen/${item.dish.id}`,
+        photo: item.dish.photoUrls[0],
+        cuisine: item.dish.cuisine,
+        text: <>made your <strong>{item.original.name}</strong> too</>,
+      };
+  }
+}
+
 function ActivityRow({ item, fresh }: { item: ActivityItem; fresh: boolean }) {
-  const { entry } = item;
-  const who = item.kind === "rating" ? entry.member : item.reaction.member;
-  const reaction = item.kind === "reaction" ? REACTIONS.find((candidate) => candidate.id === item.reaction.reaction) : undefined;
+  const { who, link, photo, cuisine, text } = describe(item);
   return (
     <li>
-      <Link to={`/places/${entry.place.id}`} className={fresh ? "activity-row new" : "activity-row"}>
+      <Link to={link} className={fresh ? "activity-row new" : "activity-row"}>
         <span className="activity-dot" aria-hidden="true" />
         <Avatar name={who.name} avatar={who.avatar} size={44} />
         <span className="activity-text">
-          {item.kind === "rating" ? (
-            <span>
-              <strong>{who.name}</strong> rated <strong>{entry.place.name}</strong> {formatRating(entry.rating)}/10
-            </span>
-          ) : (
-            <span>
-              <strong>{who.name}</strong> reacted{" "}
-              {reaction && <img className="activity-sticker" src={stickerUrl(reaction.sticker)} alt={reaction.label} title={reaction.label} width={22} height={22} />}{" "}
-              to your review of <strong>{entry.place.name}</strong>
-            </span>
-          )}
+          <span>
+            <strong>{who.name}</strong> {text}
+          </span>
           <small>
             {fresh && <span className="new-label">New · </span>}
             {timeAgo(item.at)}
           </small>
         </span>
-        <PlaceThumb photo={entry.photoUrls[0]} cuisine={entry.place.cuisine} size={48} />
+        <PlaceThumb photo={photo} cuisine={cuisine} size={48} />
       </Link>
     </li>
   );
@@ -52,7 +119,7 @@ function ActivityList({ items, seenAt }: { items: ActivityItem[]; seenAt: string
   );
 }
 
-/** Friends' new ratings and reactions to your ratings. Opening it clears the bell's red dot. */
+/** Friends' new ratings and dishes, and what friends did with yours. Opening it clears the bell's red dot. */
 export function ActivityPage() {
   const { activity, activitySeenAt, newActivityCount, markActivitySeen, entries, loadError, reloadEntries } = useGroupData();
   // What counts as new is fixed when the page opens, so items stay marked while you read them.
@@ -82,7 +149,7 @@ export function ActivityPage() {
         <div className="state-card">
           <img src={stickerUrl("glowing_star")} alt="" width={88} height={88} />
           <p className="state-title">Nothing yet</p>
-          <p>When friends post a review or react to yours, it shows up here.</p>
+          <p>When friends post a review or a dish they cooked, or react to yours, it shows up here.</p>
           <Link to="/" className="button primary dark">Browse friends' picks</Link>
         </div>
       ) : (
