@@ -5,6 +5,7 @@ import { Avatar } from "../screens/Avatar.js";
 import { AddChooser } from "./AddChooser.js";
 import { GroupSwitcher } from "./GroupSwitcher.js";
 import { Icon } from "./Icon.js";
+import { SampleBanner } from "./SampleBanner.js";
 import type { IconName } from "./Icon.js";
 
 const SECTIONS: { to: string; label: string; icon: IconName }[] = [
@@ -82,6 +83,7 @@ export function AppShell() {
       </header>
 
       <main className="shell-main">
+        <SampleBanner />
         <Outlet />
       </main>
 

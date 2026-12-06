@@ -29,6 +29,7 @@ import { TOP_RATED_LINK } from "./screens/Rankings.js";
 import { ResetPassword } from "./screens/ResetPassword.js";
 import { Welcome } from "./screens/Welcome.js";
 import { clearOldSignIns, loadAccountToken, loadOpenGroup, saveAccountToken, saveOpenGroup } from "./session.js";
+import { SAMPLE_TOKEN } from "./sample/sampleServer.js";
 import { AppShell } from "./shell/AppShell.js";
 
 type View =
@@ -105,6 +106,12 @@ export function App() {
     restart();
   }
 
+  function trySample() {
+    saveAccountToken(SAMPLE_TOKEN);
+    saveOpenGroup(null);
+    restart("/");
+  }
+
   function openGroup(groupId: string) {
     saveOpenGroup(groupId);
     restart("/");
@@ -131,7 +138,7 @@ export function App() {
     case "loading":
       return <main className="page"><p>Loading…</p></main>;
     case "auth":
-      return <AuthScreen onSignedIn={signedIn} joiningGroupName={view.joiningGroupName} />;
+      return <AuthScreen onSignedIn={signedIn} joiningGroupName={view.joiningGroupName} onTrySample={trySample} />;
     case "reset":
       return <ResetPassword onDone={() => restart("/")} />;
     case "join":

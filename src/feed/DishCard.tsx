@@ -1,9 +1,10 @@
 import { Link } from "react-router";
 import { verdictText } from "../../shared/cookedDishes.js";
 import type { CookedDish } from "../../shared/cookedDishes.js";
+import { cuisineTint } from "../cuisineArt.js";
 import { Avatar } from "../screens/Avatar.js";
 import { timeAgo } from "../time.js";
-import { PHOTO_CARD_HEIGHT } from "./PickCard.js";
+import { ArtPicture, PHOTO_CARD_HEIGHT } from "./PickCard.js";
 import { ReactionFaces } from "./ReactionFaces.js";
 
 /** About how tall a dish card is, so the grid can put the next one under the shorter column. */
@@ -17,8 +18,8 @@ export function DishCard({ dish, myMemberId, labeled = false }: { dish: CookedDi
   const cook = dish.member.id === myMemberId ? "You" : dish.member.name;
   return (
     <Link to={`/kitchen/${dish.id}`} className="pick-card">
-      <div className="pick-art dish-art">
-        <img src={dish.photoUrls[0]} alt={`${dish.member.name}'s ${dish.name}`} className="pick-photo" loading="lazy" />
+      <div className="pick-art dish-art" style={{ background: cuisineTint(dish.cuisine) }}>
+        <ArtPicture photo={dish.photoUrls[0]} photoAlt={`${dish.member.name}'s ${dish.name}`} cuisine={dish.cuisine} fallbackEmoji="🍳" />
         <span className="verdict-badge">{verdictText(dish.verdict)}</span>
         {labeled && <span className="news-badge">Home cooked</span>}
       </div>

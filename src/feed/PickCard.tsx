@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { stickerUrl } from "../../shared/avatars.js";
@@ -35,18 +36,21 @@ interface PlaceArtProps {
   children?: ReactNode;
 }
 
+/** What fills a card's picture box: the photo, else the cuisine's sticker (or emoji). The box sets the cuisine's tint behind it. */
+export function ArtPicture({ photo, photoAlt, cuisine, fallbackEmoji = "🍽️" }: { photo: string | undefined; photoAlt: string; cuisine: string | undefined; fallbackEmoji?: string }) {
+  // A photo that fails to load (a bad network, a blocked site) shows the sticker instead of its alt text.
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  const sticker = cuisineSticker(cuisine);
+  if (photo && photo !== failedPhoto) return <img src={photo} alt={photoAlt} className="pick-photo" loading="lazy" onError={() => setFailedPhoto(photo)} />;
+  if (sticker) return <img src={stickerUrl(sticker)} alt="" width={72} height={72} />;
+  return <span className="pick-emoji" aria-hidden="true">{cuisineById(cuisine)?.emoji ?? fallbackEmoji}</span>;
+}
+
 /** The top of a card: a photo, or the cuisine's sticker on its tint, with the score (if any) in a white pill. */
 export function PlaceArt({ photo, photoAlt, cuisine, score, scoreLabel, height, children }: PlaceArtProps) {
-  const sticker = cuisineSticker(cuisine);
   return (
-    <div className="pick-art" style={photo ? { height: height ?? PHOTO_HEIGHT } : { height: height ?? TILE_HEIGHT, background: cuisineTint(cuisine) }}>
-      {photo ? (
-        <img src={photo} alt={photoAlt} className="pick-photo" loading="lazy" />
-      ) : sticker ? (
-        <img src={stickerUrl(sticker)} alt="" width={72} height={72} />
-      ) : (
-        <span className="pick-emoji" aria-hidden="true">{cuisineById(cuisine)?.emoji ?? "🍽️"}</span>
-      )}
+    <div className="pick-art" style={{ height: height ?? (photo ? PHOTO_HEIGHT : TILE_HEIGHT), background: cuisineTint(cuisine) }}>
+      <ArtPicture photo={photo} photoAlt={photoAlt} cuisine={cuisine} />
       {score !== undefined && <ScoreBadge score={score} label={scoreLabel} size="small" />}
       {children}
     </div>

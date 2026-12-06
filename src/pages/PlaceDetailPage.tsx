@@ -11,7 +11,7 @@ import { ReviewCard } from "../feed/ReviewCard.js";
 import { SaveButton } from "../feed/SaveButton.js";
 import { ScoreBadge } from "../feed/ScoreBadge.js";
 import { useGroupData } from "../groupData.js";
-import { previousRating } from "../friends.js";
+import { previousRating, tasteScore } from "../friends.js";
 import { placeDetails, placeDishes, pinsFromPlaces } from "../places.js";
 import { wishPhotos } from "../saved.js";
 import { Avatar } from "../screens/Avatar.js";
@@ -92,6 +92,7 @@ export function PlaceDetailPage() {
   const iWantToGo = wantToGo.some((member) => member.id === session.member.id);
   const count = summary.friendCount;
   const details = placeDetails(summary);
+  const forMe = tasteScore(entries, session.member.id, place.id);
   const dishes = placeDishes(summary);
   // One row per friend in Friends' scores: their newest score, with the one before it when they came back.
   const newestPerFriend = summary.entries.filter(
@@ -132,6 +133,16 @@ export function PlaceDetailPage() {
             {distance && ` · ${distance} away`}
           </p>
         </header>
+
+        {forMe && (
+          <p className="taste-score">
+            <span className="taste-score-value">For your taste <b>{forMe.score.toFixed(1)}</b></span>
+            <small>
+              Counts most the friends whose scores match yours:{" "}
+              {forMe.friends.map((friend) => `${friend.member.name} ${friend.percent}%`).join(", ")}
+            </small>
+          </p>
+        )}
 
         <div className="detail-tags">
           <button type="button" className="chip" aria-expanded={pickingCuisine} onClick={() => setPickingCuisine((shown) => !shown)}>

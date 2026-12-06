@@ -9,9 +9,11 @@ interface AuthScreenProps {
   onSignedIn: (token: string) => void;
   /** Shown when someone opened an invite link before logging in. */
   joiningGroupName?: string;
+  /** Opens the sample group, for someone who wants to look around before making an account. */
+  onTrySample: () => void;
 }
 
-export function AuthScreen({ onSignedIn, joiningGroupName }: AuthScreenProps) {
+export function AuthScreen({ onSignedIn, joiningGroupName, onTrySample }: AuthScreenProps) {
   const [mode, setMode] = useState<Mode>("signup");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -57,6 +59,14 @@ export function AuthScreen({ onSignedIn, joiningGroupName }: AuthScreenProps) {
           ? `Log in or create an account to join “${joiningGroupName}”.`
           : "Rate restaurants with your friends. Only people you invite can see your ratings."}
       </p>
+      {!joiningGroupName && (
+        <section className="sample-offer" aria-label="Try it first">
+          <span>
+            <strong>Just looking?</strong> Try it with a sample group of made-up friends. No account needed.
+          </span>
+          <button type="button" className="button secondary small" onClick={onTrySample}>Try with sample data</button>
+        </section>
+      )}
       <form onSubmit={submit} className="stack">
         {mode === "signup" && (
           <label>

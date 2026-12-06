@@ -6,6 +6,7 @@ import type { PlaceKind } from "../shared/placeKinds.js";
 import type { ReactionId } from "../shared/reactions.js";
 import type { Account, Dish, Entry, Group, JoinPreview, NotificationSettings, PlaceInput, PlaceList, SavedPlace, Session, User } from "../shared/types.js";
 import { loadAccountToken, loadOpenGroup } from "./session.js";
+import { SAMPLE_TOKEN, sampleRequest } from "./sample/sampleServer.js";
 
 export class ApiError extends Error {
   constructor(
@@ -26,6 +27,12 @@ interface InGroup {
 
 async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   const token = loadAccountToken();
+  if (token === SAMPLE_TOKEN) {
+    // The sample group lives in this page, not on the server.
+    const answer = sampleRequest(url, init);
+    if (!answer.ok) throw new ApiError(answer.error, answer.status);
+    return answer.body as T;
+  }
   const groupId = loadOpenGroup();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token) headers["x-user-token"] = token;

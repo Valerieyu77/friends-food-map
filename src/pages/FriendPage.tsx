@@ -1,7 +1,8 @@
 import { Link, useParams } from "react-router";
 import { CardGrid } from "../feed/CardGrid.js";
 import { PickCard, PlaceArt, pickCardHeight } from "../feed/PickCard.js";
-import { latestRatings, tasteMatch, topRated } from "../friends.js";
+import { latestRatings, matchHighlights, tasteMatch, topRated } from "../friends.js";
+import type { SharedPlace } from "../friends.js";
 import { useGroupData } from "../groupData.js";
 import { Avatar } from "../screens/Avatar.js";
 import { BackButton } from "../shell/BackButton.js";
@@ -9,6 +10,26 @@ import { BackButton } from "../shell/BackButton.js";
 const TOP_COUNT = 5;
 // Pictures in the top 5 row are all this tall, in pixels, so the row lines up.
 const TOP_ART_HEIGHT = 130;
+
+/** Places both of you rated, each with both scores, under a small heading. */
+function SharedPlaces({ title, places, friendName }: { title: string; places: SharedPlace[]; friendName: string }) {
+  if (places.length === 0) return null;
+  return (
+    <div className="match-group">
+      <h3>{title}</h3>
+      <ul className="match-list">
+        {places.map((shared) => (
+          <li key={shared.place.id}>
+            <Link to={`/places/${shared.place.id}`}>
+              <span className="match-place">{shared.place.name}</span>
+              <span className="match-scores">You {shared.mine} · {friendName} {shared.theirs}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** A friend's page: who they are and how alike your tastes are, their top 5 to swipe through, then everything they rated. */
 export function FriendPage() {
@@ -51,6 +72,7 @@ export function FriendPage() {
   const rated = latestRatings(entries, friend.id);
   const top = topRated(rated, TOP_COUNT);
   const match = isMe ? undefined : tasteMatch(entries, session.member.id, friend.id);
+  const highlights = match?.percent !== undefined ? matchHighlights(match) : undefined;
 
   return (
     <div className="page-narrow friend-page">
@@ -73,7 +95,13 @@ export function FriendPage() {
             : `You've both rated 1 place. Once you share two, you'll see how alike your tastes are.`}
         </p>
       )}
-      {match?.percent !== undefined && <p className="friend-note">Taste match comes from the {match.shared} places you both rated.</p>}
+      {match?.percent !== undefined && (
+        <section className="match-section" aria-label="Taste match">
+          <p className="friend-note">Taste match comes from the {match.shared} places you both rated: 100% when your scores are the same, 10% less for each point apart on average.</p>
+          <SharedPlaces title="Where you agree" places={highlights!.agree} friendName={friend.name} />
+          <SharedPlaces title="Where you differ" places={highlights!.differ} friendName={friend.name} />
+        </section>
+      )}
 
       {rated.length === 0 ? (
         <div className="state-card">
